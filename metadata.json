@@ -1,0 +1,6 @@
+{
+  "name": "IronTide",
+  "description": "Autonomous 8-bit retro WW2 naval battleship idler with synchronized pixel-art visuals, real-time NES chiptune synthesizer, and haptics.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

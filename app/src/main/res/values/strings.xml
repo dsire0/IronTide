@@ -1,0 +1,21 @@
+<resources>
+    <string name="app_name">IronTide</string>
+    <string name="cd_toggle_atmosphere">Switch between 8-Bit, 16-Bit, and OLED modes</string>
+    <string name="cd_toggle_weather">Switch between dynamic day/night cycle and stormy night</string>
+    <string name="cd_toggle_audio">Toggle audio mute</string>
+    <string name="cd_toggle_haptics">Toggle haptic feedback</string>
+    <string name="guide_title">IRONTIDE</string>
+    <string name="guide_subtitle">AUTONOMOUS WW2 NAVAL THEATER</string>
+    <string name="guide_corner_top_right">TOP-RIGHT\n8-BIT • 16-BIT • OLED</string>
+    <string name="guide_corner_top_left">TOP-LEFT\nDAY CYCLE / STORM NIGHT</string>
+    <string name="guide_corner_bottom_left_on">BOTTOM-LEFT\nAUDIO: ON</string>
+    <string name="guide_corner_bottom_left_muted">BOTTOM-LEFT\nAUDIO: MUTED</string>
+    <string name="guide_corner_bottom_right_on">BOTTOM-RIGHT\nHAPTICS: ON</string>
+    <string name="guide_corner_bottom_right_off">BOTTOM-RIGHT\nHAPTICS: OFF</string>
+    <string name="guide_row_corners_title">Four Invisible Corners</string>
+    <string name="guide_row_corners_desc">Top corners switch engine mode &amp; storm weather. Bottom corners toggle stereo audio &amp; haptics.</string>
+    <string name="guide_row_ambient_title">Zero-HUD Ambient War</string>
+    <string name="guide_row_ambient_desc">Saved settings persist across launches. OLED mode gently shifts pixels for long sessions.</string>
+    <string name="guide_dismiss_hint">TAP ANYWHERE TO FADE OUT</string>
+    <string name="cd_dismiss_guide">Dismiss control guide overlay</string>
+</resources>
