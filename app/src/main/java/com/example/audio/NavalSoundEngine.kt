@@ -96,7 +96,8 @@ object DopplerMath {
 class NavalAudioRouter {
 
     companion object {
-        const val SAMPLE_RATE = 32000 // Classic 16-bit SNES rate; crisp for FM/OLED and clocked cleanly for 8-bit
+        const val SAMPLE_RATE = 32000 // Preferred rate; falls back to 44100/48000 Hz on strict phone HALs
+        private val FALLBACK_SAMPLE_RATES = intArrayOf(SAMPLE_RATE, 44100, 48000)
         private const val CHUNK_FRAMES = 512
     }
 
@@ -112,7 +113,7 @@ class NavalAudioRouter {
     @Volatile private var stormLevel = 0.3f
 
     private var audioThread: Thread? = null
-    private var audioTrack: AudioTrack? = null
+    @Volatile private var activeTrack: AudioTrack? = null
 
     fun setMode(mode: VisualAudioMode) {
         activeModeRef.set(mode)
@@ -125,29 +126,37 @@ class NavalAudioRouter {
 
     fun start() {
         if (!running.compareAndSet(false, true)) return
-        audioThread = Thread(::runAudioLoop, "IronTide-Audio-Router").apply {
+        val sessionRunning = AtomicBoolean(true)
+        currentSessionFlag = sessionRunning
+        audioThread = Thread({ runAudioLoop(sessionRunning) }, "IronTide-Audio-Router").apply {
             priority = Thread.MAX_PRIORITY
             isDaemon = true
             start()
         }
     }
 
+    @Volatile private var currentSessionFlag: AtomicBoolean? = null
+
     fun stop() {
         if (!running.compareAndSet(true, false)) return
+        currentSessionFlag?.set(false)
         val thread = audioThread
         audioThread = null
-        try {
-            audioTrack?.pause()
-            audioTrack?.flush()
-        } catch (_: IllegalStateException) {
-            // Track may already be stopped
+        // Only wake/unblock write() here; track.release() runs exclusively on the audio thread's finally block.
+        val track = activeTrack
+        if (track != null) {
+            try {
+                track.pause()
+                track.flush()
+            } catch (_: IllegalStateException) {
+                // Track may not be initialized or already stopped
+            }
         }
         try {
             thread?.join(300)
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
         }
-        releaseTrack()
         eventQueue.clear()
     }
 
@@ -173,14 +182,98 @@ class NavalAudioRouter {
         VisualAudioMode.OLED -> oledEngine
     }
 
-    private fun releaseTrack() {
-        val track = audioTrack
-        audioTrack = null
-        if (track != null) {
+    private fun openAudioTrack(): Pair<AudioTrack, Int>? {
+        for (rate in FALLBACK_SAMPLE_RATES) {
+            val minBuf = AudioTrack.getMinBufferSize(
+                rate,
+                AudioFormat.CHANNEL_OUT_STEREO,
+                AudioFormat.ENCODING_PCM_16BIT
+            )
+            if (minBuf <= 0) continue
+            val bufBytes = minBuf.coerceAtLeast(CHUNK_FRAMES * 8)
+            val built = try {
+                AudioTrack.Builder()
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_GAME)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build()
+                    )
+                    .setAudioFormat(
+                        AudioFormat.Builder()
+                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                            .setSampleRate(rate)
+                            .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
+                            .build()
+                    )
+                    .setBufferSizeInBytes(bufBytes)
+                    .setTransferMode(AudioTrack.MODE_STREAM)
+                    .build()
+            } catch (_: Exception) {
+                null
+            }
+            if (built != null) {
+                if (built.state == AudioTrack.STATE_INITIALIZED) {
+                    return built to rate
+                }
+                try {
+                    built.release()
+                } catch (_: Exception) {
+                    // Ignore release failure on uninitialized track
+                }
+            }
+        }
+        return null
+    }
+
+    private fun runAudioLoop(sessionRunning: AtomicBoolean) {
+        val opened = openAudioTrack()
+        if (opened == null) {
+            if (currentSessionFlag === sessionRunning) running.set(false)
+            return
+        }
+        val (track, actualSampleRate) = opened
+        activeTrack = track
+
+        try {
+            track.play()
+            val buffer = ShortArray(CHUNK_FRAMES * 2)
+            var lastMode = activeModeRef.get()
+            while (sessionRunning.get()) {
+                val currentMode = activeModeRef.get()
+                if (currentMode != lastMode) {
+                    engineFor(lastMode).reset()
+                    engineFor(currentMode).reset()
+                    lastMode = currentMode
+                }
+                val activeEngine = engineFor(currentMode)
+                if (muted.get()) {
+                    eventQueue.clear()
+                    buffer.fill(0)
+                } else {
+                    while (true) {
+                        val ev = eventQueue.poll() ?: break
+                        activeEngine.enqueue(ev)
+                    }
+                    activeEngine.renderChunk(buffer, actualSampleRate, dopplerRef.get(), stormLevel)
+                }
+
+                val written = try {
+                    track.write(buffer, 0, buffer.size, AudioTrack.WRITE_BLOCKING)
+                } catch (_: Exception) {
+                    break
+                }
+                if (written < 0) break
+            }
+        } catch (_: Exception) {
+            // AudioTrack play/write failure — exit cleanly
+        } finally {
+            if (activeTrack === track) activeTrack = null
+            if (currentSessionFlag === sessionRunning) running.set(false)
             try {
                 track.stop()
             } catch (_: IllegalStateException) {
-                // Ignore
+                // Already stopped
             }
             try {
                 track.release()
@@ -188,75 +281,5 @@ class NavalAudioRouter {
                 // Ignore
             }
         }
-    }
-
-    private fun runAudioLoop() {
-        val minBuf = AudioTrack.getMinBufferSize(
-            SAMPLE_RATE,
-            AudioFormat.CHANNEL_OUT_STEREO,
-            AudioFormat.ENCODING_PCM_16BIT
-        ).coerceAtLeast(CHUNK_FRAMES * 8)
-
-        val track = try {
-            AudioTrack.Builder()
-                .setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_GAME)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                        .build()
-                )
-                .setAudioFormat(
-                    AudioFormat.Builder()
-                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                        .setSampleRate(SAMPLE_RATE)
-                        .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
-                        .build()
-                )
-                .setBufferSizeInBytes(minBuf)
-                .setTransferMode(AudioTrack.MODE_STREAM)
-                .build()
-        } catch (_: Exception) {
-            running.set(false)
-            return
-        }
-
-        audioTrack = track
-        try {
-            track.play()
-        } catch (_: Exception) {
-            running.set(false)
-            releaseTrack()
-            return
-        }
-
-        val buffer = ShortArray(CHUNK_FRAMES * 2)
-        var lastMode = activeModeRef.get()
-        while (running.get()) {
-            val currentMode = activeModeRef.get()
-            if (currentMode != lastMode) {
-                engineFor(lastMode).reset()
-                engineFor(currentMode).reset()
-                lastMode = currentMode
-            }
-            val activeEngine = engineFor(currentMode)
-            if (muted.get()) {
-                eventQueue.clear()
-                buffer.fill(0)
-            } else {
-                while (true) {
-                    val ev = eventQueue.poll() ?: break
-                    activeEngine.enqueue(ev)
-                }
-                activeEngine.renderChunk(buffer, SAMPLE_RATE, dopplerRef.get(), stormLevel)
-            }
-
-            val written = try {
-                track.write(buffer, 0, buffer.size, AudioTrack.WRITE_BLOCKING)
-            } catch (_: Exception) {
-                break
-            }
-            if (written < 0) break
-        }
-        releaseTrack()
     }
 }

@@ -340,28 +340,34 @@ object EightBitRenderer {
             drawConsoleAircraft(grid, a, gx(a.x), gy(a.y), snap.nightFactor, snap.lightningFlash, outlineDark)
         }
 
-        // 6. Handcrafted 4-Frame Billowing 8-Bit Smoke Puffs
+        // 6. Billowing 8-Bit / Voxel Smoke Puffs
+        val vfxVoxel = VoxelSpriteBank.tier(hiRes = false)
         val smokeSprites = PixelWorldAndVfxSprites.smokePuff8
         val smokeDeep = q(Color(0xFF181A20))
         for (idx in snap.smoke.indices) {
             val s = snap.smoke[idx]
             val prog = (s.age / s.duration).coerceIn(0f, 1f)
-            val frame = (prog * smokeSprites.size).toInt().coerceIn(0, smokeSprites.size - 1)
             val spScale = (gs(s.size) / 6).coerceIn(1, 2)
             val alpha = ((1f - prog) * if (s.dark) 0.76f else 0.54f).coerceIn(0.10f, 0.80f)
-            if (s.dark) {
-                smokeLut8[PixelSpriteKit.IDX_DARK] = smokeDeep
-                smokeLut8[PixelSpriteKit.IDX_MID] = smokeDark
-                smokeLut8[PixelSpriteKit.IDX_LIGHT] = smokeLight
+            if (vfxVoxel != null && s.dark) {
+                val frame = (prog * vfxVoxel.smokePlume.size).toInt().coerceIn(0, vfxVoxel.smokePlume.size - 1)
+                grid.blitRgbaSprite(vfxVoxel.smokePlume[frame], gx(s.x), gy(s.y), flipX = (idx and 1) == 1, alpha = alpha, scale = spScale)
             } else {
-                smokeLut8[PixelSpriteKit.IDX_DARK] = smokeDark
-                smokeLut8[PixelSpriteKit.IDX_MID] = smokeLight
-                smokeLut8[PixelSpriteKit.IDX_LIGHT] = cloudLight
+                val frame = (prog * smokeSprites.size).toInt().coerceIn(0, smokeSprites.size - 1)
+                if (s.dark) {
+                    smokeLut8[PixelSpriteKit.IDX_DARK] = smokeDeep
+                    smokeLut8[PixelSpriteKit.IDX_MID] = smokeDark
+                    smokeLut8[PixelSpriteKit.IDX_LIGHT] = smokeLight
+                } else {
+                    smokeLut8[PixelSpriteKit.IDX_DARK] = smokeDark
+                    smokeLut8[PixelSpriteKit.IDX_MID] = smokeLight
+                    smokeLut8[PixelSpriteKit.IDX_LIGHT] = cloudLight
+                }
+                grid.blitSpriteBlended(smokeSprites[frame], gx(s.x), gy(s.y), smokeLut8, alpha, flipX = (idx and 1) == 1, scale = spScale)
             }
-            grid.blitSpriteBlended(smokeSprites[frame], gx(s.x), gy(s.y), smokeLut8, alpha, flipX = (idx and 1) == 1, scale = spScale)
         }
 
-        // 7. Dedicated 8-Bit Classic Console Warships + 9-Angle Rotating Turrets
+        // 7. Dedicated 8-Bit Classic Console Warships + Rotating Turrets (and Voxel Asset Class)
         val sortedShips = snap.ships.sortedBy { it.waterlineOffsetY }
         for (ship in sortedShips) {
             drawConsoleShip(
@@ -373,21 +379,27 @@ object EightBitRenderer {
                 scaleY = scaleY,
                 scale = scale,
                 palette = palette,
+                nightFactor = snap.nightFactor,
                 outlineDark = outlineDark,
                 fireYellow = fireYellow
             )
         }
 
-        // 8. Handcrafted 3-Frame Classic Console Muzzle Flashes
+        // 8. Directional Muzzle Flashes (Voxel Sheet Row 1 / Procedural Fallback)
         val muzzleSprites = PixelWorldAndVfxSprites.muzzleFlash8
         for (m in snap.muzzleFlashes) {
             val t = (m.age / m.duration).coerceIn(0f, 1f)
-            val frame = (t * muzzleSprites.size).toInt().coerceIn(0, muzzleSprites.size - 1)
             val mScale = if (m.size >= 7f) 2 else 1
-            grid.blitSprite(muzzleSprites[frame], gx(m.x), gy(m.y), vfxLut8, flipX = m.dirX < 0f, scale = mScale)
+            if (vfxVoxel != null) {
+                val frame = (t * 5f).toInt().coerceIn(0, 4)
+                grid.blitRgbaSprite(vfxVoxel.muzzleFlash[frame], gx(m.x), gy(m.y), flipX = m.dirX < 0f, scale = mScale)
+            } else {
+                val frame = (t * muzzleSprites.size).toInt().coerceIn(0, muzzleSprites.size - 1)
+                grid.blitSprite(muzzleSprites[frame], gx(m.x), gy(m.y), vfxLut8, flipX = m.dirX < 0f, scale = mScale)
+            }
         }
 
-        // 9. Handcrafted 8-Bit Munitions (All 8 Types)
+        // 9. Voxel / Handcrafted 8-Bit Munitions (All 8 Types)
         val torpFrame = ((snap.timeSec * 10f).toInt() and 1)
         val rocketFrame = ((snap.timeSec * 16f).toInt() and 1)
         val mortarFrame = ((snap.timeSec * 9f).toInt() and 1)
@@ -398,27 +410,48 @@ object EightBitRenderer {
             val pyPrev = gy(p.prevY)
             val flipX = p.vx < 0f
             val angIdx = PixelAircraftAndOrdnanceSprites.velocityToAngleIndex(p.vx, p.vy)
+            val voxelOrd = vfxVoxel?.munitionForVelocity(p.kind, p.vx, p.vy)
             when (p.kind) {
                 MunitionKind.AP_SHELL -> {
                     grid.drawLine(pxPrev, pyPrev, x, y, fireOrange)
-                    grid.blitSprite(PixelAircraftAndOrdnanceSprites.apShell8[angIdx], x, y, vfxLut8, flipX = flipX)
+                    if (voxelOrd != null) {
+                        grid.blitRgbaSprite(voxelOrd.sprite, x, y, flipX = voxelOrd.flipX)
+                    } else {
+                        grid.blitSprite(PixelAircraftAndOrdnanceSprites.apShell8[angIdx], x, y, vfxLut8, flipX = flipX)
+                    }
                 }
                 MunitionKind.HE_SALVO -> {
                     grid.drawLine(pxPrev, pyPrev, x, y, fireCrimson)
-                    grid.blitSprite(PixelAircraftAndOrdnanceSprites.heSalvo8[angIdx], x, y, vfxLut8, flipX = flipX)
+                    if (voxelOrd != null) {
+                        grid.blitRgbaSprite(voxelOrd.sprite, x, y, flipX = voxelOrd.flipX)
+                    } else {
+                        grid.blitSprite(PixelAircraftAndOrdnanceSprites.heSalvo8[angIdx], x, y, vfxLut8, flipX = flipX)
+                    }
                 }
                 MunitionKind.TORPEDO -> {
                     val dir = if (p.vx >= 0f) 1 else -1
                     grid.blendRect(x - dir * 10, y, 5, 1, seaFoam, 0.65f)
-                    grid.blitSprite(PixelAircraftAndOrdnanceSprites.torpedo8[torpFrame], x, y, vfxLut8, flipX = flipX)
+                    if (voxelOrd != null) {
+                        grid.blitRgbaSprite(voxelOrd.sprite, x, y, flipX = voxelOrd.flipX)
+                    } else {
+                        grid.blitSprite(PixelAircraftAndOrdnanceSprites.torpedo8[torpFrame], x, y, vfxLut8, flipX = flipX)
+                    }
                 }
                 MunitionKind.ROCKET -> {
                     grid.drawLine(pxPrev, pyPrev, x, y, fireOrange)
-                    grid.blitSprite(PixelAircraftAndOrdnanceSprites.rocket8[angIdx][rocketFrame], x, y, vfxLut8, flipX = flipX)
+                    if (voxelOrd != null) {
+                        grid.blitRgbaSprite(voxelOrd.sprite, x, y, flipX = voxelOrd.flipX)
+                    } else {
+                        grid.blitSprite(PixelAircraftAndOrdnanceSprites.rocket8[angIdx][rocketFrame], x, y, vfxLut8, flipX = flipX)
+                    }
                 }
                 MunitionKind.MORTAR -> {
                     grid.setPixel(pxPrev, pyPrev, fireOrange)
-                    grid.blitSprite(PixelAircraftAndOrdnanceSprites.mortar8[mortarFrame], x, y, vfxLut8)
+                    if (voxelOrd != null) {
+                        grid.blitRgbaSprite(voxelOrd.sprite, x, y, flipX = voxelOrd.flipX)
+                    } else {
+                        grid.blitSprite(PixelAircraftAndOrdnanceSprites.mortar8[mortarFrame], x, y, vfxLut8)
+                    }
                 }
                 MunitionKind.BOMB -> {
                     grid.blitSprite(PixelAircraftAndOrdnanceSprites.bomb8, x, y, vfxLut8)
@@ -448,18 +481,34 @@ object EightBitRenderer {
             }
         }
 
-        // 11. Handcrafted 5-Frame Classic Console Water Geysers
+        // 11. Cascading Water Geysers (Voxel Sheet Row 0 / Procedural Fallback)
         val plumeSprites = PixelWorldAndVfxSprites.waterPlume8
+        val nightTint = 0x1E3C66
+        val nightAmt = (snap.nightFactor * 0.30f).coerceIn(0f, 0.32f)
+        val waterBright = (1f - snap.nightFactor * 0.32f).coerceIn(0.65f, 1f)
         for (w in snap.waterPlumes) {
             val t = (w.age / w.duration).coerceIn(0f, 1f)
-            val frame = (t * plumeSprites.size).toInt().coerceIn(0, plumeSprites.size - 1)
             val pScale = if (gs(w.maxHeight) >= 13) 2 else 1
-            grid.blitSprite(plumeSprites[frame], gx(w.x), gy(w.y), seaLut8, scale = pScale)
+            if (vfxVoxel != null) {
+                val frame = (t * vfxVoxel.waterPlume.size).toInt().coerceIn(0, vfxVoxel.waterPlume.size - 1)
+                grid.blitRgbaSprite(
+                    vfxVoxel.waterPlume[frame],
+                    gx(w.x),
+                    gy(w.y),
+                    scale = pScale,
+                    brightness = waterBright,
+                    tintRgb = nightTint,
+                    tintAmount = nightAmt
+                )
+            } else {
+                val frame = (t * plumeSprites.size).toInt().coerceIn(0, plumeSprites.size - 1)
+                grid.blitSprite(plumeSprites[frame], gx(w.x), gy(w.y), seaLut8, scale = pScale)
+            }
         }
 
-        // 12. Handcrafted 6-Frame Classic Starburst Console Explosions & 4-Frame Flak
+        // 12. Voxel / Handcrafted Classic Starburst Console Explosions & Flak
         for (e in snap.explosions) {
-            drawConsoleExplosion(grid, e, gx(e.x), gy(e.y), scale, fireYellow, smokeDark, flakBlack)
+            drawConsoleExplosion(grid, e, gx(e.x), gy(e.y), scale, fireYellow, smokeDark, flakBlack, vfxVoxel)
         }
 
         // 13. Clean 1px Bresenham Storm Rain
@@ -483,6 +532,7 @@ object EightBitRenderer {
         scaleY: Float,
         scale: Float,
         palette: BattlePalette,
+        nightFactor: Float,
         outlineDark: Int,
         fireYellow: Int
     ) {
@@ -498,22 +548,62 @@ object EightBitRenderer {
         val waterPx = PixelGrid.snapToGrid((horizonY + ship.waterlineOffsetY) * scaleY)
         val baseY = waterPx + bobPx + sinkPx
 
+        val foreBroken = ship.isHardpointDestroyed(HardpointType.FORE_TURRET)
+        val aftBroken = ship.isHardpointDestroyed(HardpointType.AFT_TURRET)
+        val bridgeBroken = ship.isHardpointDestroyed(HardpointType.BRIDGE)
+        val funnelBroken = ship.isHardpointDestroyed(HardpointType.FUNNEL)
+
+        val voxelTier = if (VoxelSpriteBank.hasVoxelHull(ship.shipClass)) VoxelSpriteBank.tier(hiRes = false) else null
+        if (voxelTier != null) {
+            NoitaShipRenderer.drawVoxelWarship(
+                grid = grid,
+                tier = voxelTier,
+                ship = ship,
+                worldYaw = worldYaw,
+                bowFacingRight = bowFacingRight,
+                cx = cx,
+                waterPx = waterPx,
+                bobPx = bobPx,
+                horizonMinY = PixelGrid.snapToGrid(horizonY * scaleY),
+                timeSec = timeSec,
+                spriteScale = spriteScale,
+                nightFactor = nightFactor,
+                foreBroken = foreBroken,
+                aftBroken = aftBroken,
+                bridgeBroken = bridgeBroken,
+                funnelBroken = funnelBroken,
+                wakeLut = seaLut8,
+                hiRes = false
+            )
+            return
+        }
+
+        val (tintCol, tintAmt) = when (ship.shipClass) {
+            com.example.battle.ShipClass.IOWA, com.example.battle.ShipClass.HEAVY_CRUISER, com.example.battle.ShipClass.FLETCHER_DESTROYER ->
+                Color(0xFF3A628E) to 0.25f
+            com.example.battle.ShipClass.KING_GEORGE_V, com.example.battle.ShipClass.COUNTY_CRUISER,
+            com.example.battle.ShipClass.FRIGATE, com.example.battle.ShipClass.CORVETTE ->
+                Color(0xFFB4CCD8) to 0.22f
+            com.example.battle.ShipClass.YAMATO, com.example.battle.ShipClass.TAKAO, com.example.battle.ShipClass.KAGERO_DESTROYER ->
+                Color(0xFF404850) to 0.28f
+            com.example.battle.ShipClass.BISMARCK, com.example.battle.ShipClass.SCHARNHORST, com.example.battle.ShipClass.Z_DESTROYER ->
+                Color(0xFFD4D8E0) to 0.20f
+        }
+        val hDark = androidx.compose.ui.graphics.lerp(if (isLeft) palette.leftHullDark else palette.rightHullDark, tintCol, tintAmt)
+        val hMid = androidx.compose.ui.graphics.lerp(if (isLeft) palette.leftHullMid else palette.rightHullMid, tintCol, tintAmt)
+        val hLight = androidx.compose.ui.graphics.lerp(if (isLeft) palette.leftHullLight else palette.rightHullLight, tintCol, tintAmt)
+
         lut8[PixelShipSprites.IDX_OUTLINE] = outlineDark
         lut8[PixelShipSprites.IDX_HULL_DEEP] = PixelGrid.quantize8Bit(Color(0xFF181A20))
-        lut8[PixelShipSprites.IDX_HULL_DARK] = PixelGrid.quantize8Bit(if (isLeft) palette.leftHullDark else palette.rightHullDark)
-        lut8[PixelShipSprites.IDX_HULL_MID] = PixelGrid.quantize8Bit(if (isLeft) palette.leftHullMid else palette.rightHullMid)
-        lut8[PixelShipSprites.IDX_HULL_LIGHT] = PixelGrid.quantize8Bit(if (isLeft) palette.leftHullLight else palette.rightHullLight)
+        lut8[PixelShipSprites.IDX_HULL_DARK] = PixelGrid.quantize8Bit(hDark)
+        lut8[PixelShipSprites.IDX_HULL_MID] = PixelGrid.quantize8Bit(hMid)
+        lut8[PixelShipSprites.IDX_HULL_LIGHT] = PixelGrid.quantize8Bit(hLight)
         lut8[PixelShipSprites.IDX_STEEL_RIM] = PixelGrid.quantize8Bit(if (isLeft) Color(0xFFC8DCEE) else Color(0xFFE4E6EC))
         lut8[PixelShipSprites.IDX_RED_HULL] = PixelGrid.quantize8Bit(Color(0xFF9E1C16))
         lut8[PixelShipSprites.IDX_TEAK_DECK] = PixelGrid.quantize8Bit(if (isLeft) Color(0xFFB2946C) else Color(0xFF9297A0))
         lut8[PixelShipSprites.IDX_WINDOW] = fireYellow
         lut8[PixelShipSprites.IDX_CAMO] = PixelGrid.quantize8Bit(if (isLeft) Color(0xFFC8DCEE) else Color(0xFFE4E6EC))
         lut8[PixelShipSprites.IDX_CHAR] = PixelGrid.quantize8Bit(Color(0xFF181A20))
-
-        val foreBroken = ship.isHardpointDestroyed(HardpointType.FORE_TURRET)
-        val aftBroken = ship.isHardpointDestroyed(HardpointType.AFT_TURRET)
-        val bridgeBroken = ship.isHardpointDestroyed(HardpointType.BRIDGE)
-        val funnelBroken = ship.isHardpointDestroyed(HardpointType.FUNNEL)
 
         val heelFrame = PixelShipSprites.rollToHeelFrame(ship.rollAngle)
         val spec = PixelShipSprites.getShipSpriteForYaw(
@@ -524,8 +614,14 @@ object EightBitRenderer {
             funnelBroken = funnelBroken,
             worldYaw = worldYaw
         )
-        // Allow oblique bow/stern perspective drop below center waterline while afloat; clip tightly only when sinking
-        val clipY = if (ship.phase == ShipPhase.SINKING) waterPx + 2 else grid.height
+        // Smoothly tighten waterline clip during initial plunge so angled bows never pop off in one frame
+        val clipY = if (ship.phase == ShipPhase.SINKING) {
+            val blend = (ship.sinkProgress / 0.16f).coerceIn(0f, 1f)
+            val floatDrop = PixelGrid.snapToGrid(24f * ship.effectiveScale * scaleY)
+            (waterPx + 2 + ((1f - blend) * floatDrop).roundToInt()).coerceAtMost(grid.height)
+        } else {
+            grid.height
+        }
 
         val tiltRad = if (ship.phase == ShipPhase.SINKING) {
             ((ship.sinkProgress * 0.40f * ship.capsizeSign * sideDir) / 0.08f).roundToInt() * 0.08f
@@ -584,15 +680,16 @@ object EightBitRenderer {
         if (aftBroken) drawFire(-25f, -10f, 3.8f)
         for (fire in ship.fires) drawFire(fire.offsetX, fire.offsetY, fire.phase)
 
-        // Handcrafted 3-Frame Animated Bow Wave & Stern Foam (3D-projected waterline)
+        // Handcrafted 3-Frame Animated Bow Wave & Stern Foam (clipped strictly below horizon)
         if (ship.phase != ShipPhase.SINKING || ship.sinkProgress < 0.9f) {
             val wakeFrame = ((timeSec * 7f + ship.id).toInt() % 3).let { if (it < 0) it + 3 else it }
+            val horizonMinY = PixelGrid.snapToGrid(horizonY * scaleY)
             val bowX = cx + spec.bowWakeX * spriteScale
             val bowY = waterPx + 1 + spec.bowWakeY * spriteScale
             val sternX = cx + spec.sternWakeX * spriteScale
             val sternY = waterPx + 1 + spec.sternWakeY * spriteScale
-            grid.blitSprite(PixelWorldAndVfxSprites.bowWake8[wakeFrame], bowX, bowY, seaLut8, flipX = !bowFacingRight, scale = spriteScale)
-            grid.blitSprite(PixelWorldAndVfxSprites.sternWake8[wakeFrame], sternX, sternY, seaLut8, flipX = !bowFacingRight, scale = spriteScale)
+            grid.blitSprite(PixelWorldAndVfxSprites.bowWake8[wakeFrame], bowX, bowY, seaLut8, flipX = !bowFacingRight, scale = spriteScale, clipMinY = horizonMinY)
+            grid.blitSprite(PixelWorldAndVfxSprites.sternWake8[wakeFrame], sternX, sternY, seaLut8, flipX = !bowFacingRight, scale = spriteScale, clipMinY = horizonMinY)
         }
     }
 
@@ -650,12 +747,18 @@ object EightBitRenderer {
         scale: Float,
         fireYellow: Int,
         smokeDark: Int,
-        flakBlack: Int
+        flakBlack: Int,
+        vfxVoxel: VoxelSpriteBank.TierAssets?
     ) {
         val t = (e.age / e.duration).coerceIn(0f, 1f)
         val r = (e.maxRadius * scale * sin(t * PI.toFloat() * 0.85f + 0.25f)).roundToInt().coerceAtLeast(2)
 
         if (e.isFlak) {
+            if (vfxVoxel != null) {
+                val frame = (3 + t * 5f).toInt().coerceIn(3, 7)
+                grid.blitRgbaSprite(vfxVoxel.muzzleFlash[frame], cx, cy, alpha = (1f - t * 0.45f).coerceIn(0.35f, 0.95f))
+                return
+            }
             val flakSheet = PixelWorldAndVfxSprites.flakPuff8
             val frame = (t * flakSheet.size).toInt().coerceIn(0, flakSheet.size - 1)
             val savedOutline = vfxLut8[PixelSpriteKit.IDX_OUTLINE]
@@ -669,6 +772,23 @@ object EightBitRenderer {
         }
 
         val alpha = (1f - t * t * 0.55f).coerceIn(0.35f, 1f)
+        if (vfxVoxel != null) {
+            if (e.isMagazineBlast) {
+                val frame = (t * vfxVoxel.magazineBlast.size).toInt().coerceIn(0, vfxVoxel.magazineBlast.size - 1)
+                val pScale = if (e.maxRadius * scale >= 15f) 2 else 1
+                if (t < 0.48f) {
+                    grid.drawCircleOutline(cx, cy, (r * (1.25f + t)).roundToInt(), fireYellow)
+                }
+                val magAlpha = if (t < 0.80f) 1f else (1f - (t - 0.80f) * 2.5f).coerceIn(0.45f, 1f)
+                grid.blitRgbaSprite(vfxVoxel.magazineBlast[frame], cx, cy + 3, alpha = magAlpha, scale = pScale)
+                return
+            }
+            val frame = (t * vfxVoxel.shellExplosion.size).toInt().coerceIn(0, vfxVoxel.shellExplosion.size - 1)
+            val eScale = if (e.maxRadius * scale >= 11f) 2 else 1
+            grid.blitRgbaSprite(vfxVoxel.shellExplosion[frame], cx, cy, alpha = alpha, scale = eScale)
+            return
+        }
+
         if (e.isMagazineBlast) {
             val pillarSheet = PixelWorldAndVfxSprites.magazinePillar8
             val pFrame = (t * pillarSheet.size).toInt().coerceIn(0, pillarSheet.size - 1)

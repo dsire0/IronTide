@@ -21,38 +21,50 @@ class NavalBattleEngine(
         const val AUTO_SWITCH_INTERVAL_SEC = 15f * 60f // 15 minutes
         private const val DYNAMIC_CYCLE_PERIOD_SEC = 240f
         const val SHIPS_PER_SIDE = 3
-        const val BASE_SHIP_HALF_WIDTH = 46f
     }
 
     private data class SlotSpec(
         val xNormLeft: Float,
         val waterlineOffsetY: Float,
+        val minWaterY: Float,
+        val maxWaterY: Float,
         val depthScale: Float,
-        val eligibleClasses: List<ShipClass>
-    )
+        val alliedClasses: List<ShipClass>,
+        val axisClasses: List<ShipClass>
+    ) {
+        fun classesFor(side: Side): List<ShipClass> =
+            if (side == Side.LEFT) alliedClasses else axisClasses
+    }
 
-    // Back-to-front grand fleet formation:
-    // Slot 0: Horizon Escort Screen (Frigate / Corvette / Fletcher Destroyer)
-    // Slot 1: Mid-line Vanguard (Heavy Cruiser / Scharnhorst / Destroyer)
-    // Slot 2: Foreground Grand Flagship (Bismarck / Yamato / Iowa / King George V)
+    // Back-to-front grand fleet formation with non-overlapping horizon-safe sea lanes:
+    // Left = Allies (USN / Royal Navy), Right = Axis (Kriegsmarine / IJN)
     private val formationSlots = listOf(
         SlotSpec(
-            xNormLeft = 0.11f,
-            waterlineOffsetY = 0f,
-            depthScale = 0.72f,
-            eligibleClasses = listOf(ShipClass.FRIGATE, ShipClass.CORVETTE, ShipClass.FLETCHER_DESTROYER)
+            xNormLeft = 0.14f,
+            waterlineOffsetY = 6f,
+            minWaterY = 3f,
+            maxWaterY = 10f,
+            depthScale = 0.74f,
+            alliedClasses = listOf(ShipClass.FRIGATE, ShipClass.CORVETTE, ShipClass.FLETCHER_DESTROYER),
+            axisClasses = listOf(ShipClass.KAGERO_DESTROYER, ShipClass.Z_DESTROYER)
         ),
         SlotSpec(
-            xNormLeft = 0.27f,
-            waterlineOffsetY = 14f,
-            depthScale = 0.86f,
-            eligibleClasses = listOf(ShipClass.HEAVY_CRUISER, ShipClass.SCHARNHORST, ShipClass.FLETCHER_DESTROYER)
+            xNormLeft = 0.28f,
+            waterlineOffsetY = 18f,
+            minWaterY = 14f,
+            maxWaterY = 22f,
+            depthScale = 0.88f,
+            alliedClasses = listOf(ShipClass.HEAVY_CRUISER, ShipClass.COUNTY_CRUISER, ShipClass.FLETCHER_DESTROYER),
+            axisClasses = listOf(ShipClass.SCHARNHORST, ShipClass.TAKAO)
         ),
         SlotSpec(
-            xNormLeft = 0.16f,
-            waterlineOffsetY = 30f,
+            xNormLeft = 0.20f,
+            waterlineOffsetY = 32f,
+            minWaterY = 27f,
+            maxWaterY = 38f,
             depthScale = 1.04f,
-            eligibleClasses = listOf(ShipClass.BISMARCK, ShipClass.YAMATO, ShipClass.IOWA, ShipClass.KING_GEORGE_V)
+            alliedClasses = listOf(ShipClass.IOWA, ShipClass.KING_GEORGE_V),
+            axisClasses = listOf(ShipClass.BISMARCK, ShipClass.YAMATO)
         )
     )
 
@@ -98,8 +110,8 @@ class NavalBattleEngine(
 
     private fun initFleets() {
         ships.clear()
-        val leftInitial = listOf(ShipClass.FRIGATE, ShipClass.HEAVY_CRUISER, ShipClass.IOWA)
-        val rightInitial = listOf(ShipClass.FLETCHER_DESTROYER, ShipClass.SCHARNHORST, ShipClass.BISMARCK)
+        val leftInitial = listOf(ShipClass.FRIGATE, ShipClass.COUNTY_CRUISER, ShipClass.IOWA)
+        val rightInitial = listOf(ShipClass.KAGERO_DESTROYER, ShipClass.TAKAO, ShipClass.BISMARCK)
         for (slotIdx in 0 until SHIPS_PER_SIDE) {
             ships.add(createShip(Side.LEFT, slotIdx, leftInitial[slotIdx], entering = false))
             ships.add(createShip(Side.RIGHT, slotIdx, rightInitial[slotIdx], entering = false))
@@ -124,9 +136,11 @@ class NavalBattleEngine(
             horizonY = (worldH * 0.60f).toInt().toFloat()
             for (i in ships.indices) {
                 val s = ships[i]
-                val target = stationX(s.side, s.slotIndex)
+                val target = stationX(s.side, s.slotIndex, s.shipClass, s.depthScale)
+                val (minX, maxX) = shipXBounds(s.side, s.shipClass, s.effectiveScale, s.headingAngle)
+                val scaledX = s.x * ratioX
                 ships[i] = s.copy(
-                    x = if (s.phase == ShipPhase.ENTERING) s.x * ratioX else target,
+                    x = if (s.phase == ShipPhase.ENTERING) scaledX else scaledX.coerceIn(minX, maxX),
                     targetX = target
                 )
             }
@@ -238,9 +252,23 @@ class NavalBattleEngine(
 
     private fun xNormOf(x: Float): Float = (x / worldW).coerceIn(0f, 1f)
 
-    private fun stationX(side: Side, slotIndex: Int): Float {
+    private fun shipXBounds(side: Side, shipClass: ShipClass, effScale: Float, headingAngle: Float): Pair<Float, Float> {
+        val hullHalfX = (shipClass.halfLength * abs(cos(headingAngle)) + 10f * abs(kotlin.math.sin(headingAngle))) * effScale
+        val edgePad = maxOf(worldW * 0.06f, hullHalfX + 8f)
+        val centerPad = maxOf(worldW * 0.06f, hullHalfX + 8f)
+        val rawMin = if (side == Side.LEFT) edgePad else worldW * 0.5f + centerPad
+        val rawMax = if (side == Side.LEFT) worldW * 0.5f - centerPad else worldW - edgePad
+        return if (rawMin <= rawMax) rawMin to rawMax else {
+            val mid = (rawMin + rawMax) * 0.5f
+            mid to mid
+        }
+    }
+
+    private fun stationX(side: Side, slotIndex: Int, shipClass: ShipClass, depthScale: Float): Float {
         val spec = formationSlots[slotIndex % formationSlots.size]
-        return if (side == Side.LEFT) worldW * spec.xNormLeft else worldW * (1f - spec.xNormLeft)
+        val raw = if (side == Side.LEFT) worldW * spec.xNormLeft else worldW * (1f - spec.xNormLeft)
+        val (minX, maxX) = shipXBounds(side, shipClass, depthScale * shipClass.lengthScale, 1.0f)
+        return raw.coerceIn(minX, maxX)
     }
 
     private fun createHardpoints(shipClass: ShipClass): List<HardpointState> {
@@ -256,8 +284,8 @@ class NavalBattleEngine(
     private fun createShip(side: Side, slotIndex: Int, shipClass: ShipClass, entering: Boolean): BattleShipState {
         shipWaveCounter += 1
         val spec = formationSlots[slotIndex % formationSlots.size]
-        val target = stationX(side, slotIndex)
-        val effHalfW = BASE_SHIP_HALF_WIDTH * spec.depthScale * shipClass.lengthScale
+        val target = stationX(side, slotIndex, shipClass, spec.depthScale)
+        val effHalfW = shipClass.halfLength * spec.depthScale * shipClass.lengthScale
         val startX = when {
             !entering -> target
             side == Side.LEFT -> -effHalfW - 20f
@@ -546,29 +574,38 @@ class NavalBattleEngine(
                     ShipRole.DESTROYER -> 9.4f
                     ShipRole.FRIGATE -> 8.2f
                 }
-                val minX = if (ship.side == Side.LEFT) worldW * 0.09f else worldW * 0.58f
-                val maxX = if (ship.side == Side.LEFT) worldW * 0.42f else worldW * 0.91f
-                val minWaterY = (slotSpec.waterlineOffsetY - 8f).coerceAtLeast(-2f)
-                val maxWaterY = (slotSpec.waterlineOffsetY + 9f).coerceAtMost(37f)
+                val (minX, maxX) = shipXBounds(ship.side, ship.shipClass, effScale, ship.headingAngle)
+                val minWaterY = slotSpec.minWaterY
+                val maxWaterY = slotSpec.maxWaterY
 
                 val cosH = cos(ship.headingAngle)
                 val sinH = kotlin.math.sin(ship.headingAngle)
                 val nextX = (ship.x + shipDir * cosH * combatSpeed * dt).coerceIn(minX, maxX)
                 val nextWaterY = (ship.waterlineOffsetY + sinH * combatSpeed * 0.36f * dt).coerceIn(minWaterY, maxWaterY)
-                val nextDepthScale = (0.72f + nextWaterY * 0.0106f).coerceIn(0.68f, 1.12f)
+                val nextDepthScale = (0.70f + nextWaterY * 0.0106f).coerceIn(0.70f, 1.12f)
 
                 var nextManTimer = ship.maneuverTimer - dt
                 var nextTargetHeading = ship.targetHeading
 
-                // Keep every fighting warship turned at least 45° (0.82..2.28 rad) to unmask full broadsides
-                val nearOuterX = (ship.side == Side.LEFT && nextX <= minX + 6f) ||
-                    (ship.side == Side.RIGHT && nextX >= maxX - 6f)
-                val nearInnerX = (ship.side == Side.LEFT && nextX >= maxX - 6f) ||
-                    (ship.side == Side.RIGHT && nextX <= minX + 6f)
-                val nearTopY = nextWaterY <= minWaterY + 1.8f
-                val nearBotY = nextWaterY >= maxWaterY - 1.8f
+                // Start turning early inside a soft buffer, and only issue a new helm order when
+                // the current targetHeading is still pointed toward that boundary (prevents wall jitter).
+                val turnBufX = ((maxX - minX) * 0.18f).coerceIn(4f, 16f)
+                val turnBufY = ((maxWaterY - minWaterY) * 0.22f).coerceIn(1.2f, 2.5f)
+                val nearOuterX = (ship.side == Side.LEFT && nextX <= minX + turnBufX) ||
+                    (ship.side == Side.RIGHT && nextX >= maxX - turnBufX)
+                val nearInnerX = (ship.side == Side.LEFT && nextX >= maxX - turnBufX) ||
+                    (ship.side == Side.RIGHT && nextX <= minX + turnBufX)
+                val nearTopY = nextWaterY <= minWaterY + turnBufY
+                val nearBotY = nextWaterY >= maxWaterY - turnBufY
 
-                if (nearOuterX || nearInnerX || nearTopY || nearBotY || nextManTimer <= 0f) {
+                val targetCos = cos(ship.targetHeading)
+                val targetSin = kotlin.math.sin(ship.targetHeading)
+                val needTurnFromOuter = nearOuterX && targetCos <= 0.18f
+                val needTurnFromInner = nearInnerX && targetCos >= -0.18f
+                val needTurnFromTop = nearTopY && targetSin <= 0.18f
+                val needTurnFromBot = nearBotY && targetSin >= -0.18f
+
+                if (needTurnFromOuter || needTurnFromInner || needTurnFromTop || needTurnFromBot || nextManTimer <= 0f) {
                     // Choose a fresh oblique broadside angle (48°-72° closing OR 108°-132° kiting)
                     val wantClosing = when {
                         nearOuterX -> true
@@ -603,7 +640,7 @@ class NavalBattleEngine(
                     val funnelLocalX = -12.5f * effScale
                     spawnSmoke(
                         ship.x + funnelLocalX * shipDir * cosH,
-                        (horizonY + nextWaterY) + funnelLocalX * sinH * 0.24f - (if (funnelBroken) 12f else 19f) * effScale,
+                        (horizonY + nextWaterY) + funnelLocalX * sinH * BATTLE_CAMERA_TILT - (if (funnelBroken) 12f else 19f) * effScale,
                         windX,
                         -5.5f - rng.nextFloat() * 2.5f,
                         if (funnelBroken) 4.2f else 3.0f,
@@ -613,9 +650,10 @@ class NavalBattleEngine(
 
                 for (hp in ship.hardpoints) {
                     if (hp.destroyed && rng.nextFloat() < dt * 2.8f) {
+                        val hx = hp.localX * effScale
                         spawnSmoke(
-                            ship.x + hp.localX * shipDir * effScale,
-                            shipWaterY + hp.localY * effScale - 1f,
+                            ship.x + hx * shipDir * cosH,
+                            (horizonY + nextWaterY) + hx * sinH * BATTLE_CAMERA_TILT + hp.localY * effScale - 1f,
                             -3.5f - stormFactor * 5f,
                             -6.5f - rng.nextFloat() * 4f,
                             3.6f,
@@ -625,9 +663,10 @@ class NavalBattleEngine(
                 }
                 for (fire in ship.fires) {
                     if (rng.nextFloat() < dt * 2.4f) {
+                        val fx = fire.offsetX * effScale
                         spawnSmoke(
-                            ship.x + fire.offsetX * shipDir * effScale,
-                            shipWaterY + fire.offsetY * effScale - 2f,
+                            ship.x + fx * shipDir * cosH,
+                            (horizonY + nextWaterY) + fx * sinH * BATTLE_CAMERA_TILT + fire.offsetY * effScale - 2f,
                             -3f - stormFactor * 4.5f,
                             -6.5f - rng.nextFloat() * 3.5f,
                             3.2f,
@@ -758,8 +797,11 @@ class NavalBattleEngine(
 
                 if (nextSink >= 1.08f) {
                     spawnWreckageField(ship.x, shipWaterY, ship.halfWidth, count = 3)
-                    val pool = formationSlots[ship.slotIndex % formationSlots.size].eligibleClasses
-                    val choices = pool.filter { it != ship.shipClass }.ifEmpty { pool }
+                    val pool = formationSlots[ship.slotIndex % formationSlots.size].classesFor(ship.side)
+                    val activeSameSide = ships.filter { it.side == ship.side && it.id != ship.id }.map { it.shipClass }.toSet()
+                    val choices = pool.filter { it != ship.shipClass && it !in activeSameSide }
+                        .ifEmpty { pool.filter { it != ship.shipClass } }
+                        .ifEmpty { pool }
                     val nextClass = choices[rng.nextInt(choices.size)]
                     ship = createShip(ship.side, ship.slotIndex, nextClass, entering = true)
                 } else {
@@ -790,20 +832,17 @@ class NavalBattleEngine(
 
         val turretOffsets = ArrayList<Float>(2)
         if (!foreOut) turretOffsets.add(26f)
-        if (!aftOut && shooter.shipClass.role != ShipRole.FRIGATE) turretOffsets.add(-26f)
+        if (!aftOut && shooter.shipClass != ShipClass.CORVETTE) turretOffsets.add(-26f)
         if (turretOffsets.isEmpty()) return
 
         pendingEvents.add(BattleEvent.CannonFired(shooter.side, heavy = isHeavyBattleship, xNorm = xNormOf(shooter.x)))
-        val shellsPerTurret = when (shooter.shipClass) {
-            ShipClass.YAMATO, ShipClass.BISMARCK, ShipClass.IOWA, ShipClass.KING_GEORGE_V -> 2
-            else -> 1
-        }
+        val shellsPerTurret = if (isHeavyBattleship) 2 else 1
 
         val cosH = cos(shooter.headingAngle)
         val sinH = kotlin.math.sin(shooter.headingAngle)
         for (tOff in turretOffsets) {
             val muzzleX = shooter.x + tOff * dir * cosH * effScale
-            val muzzleY = shooterWaterY - 12f * effScale + tOff * sinH * 0.24f * effScale
+            val muzzleY = shooterWaterY - 12f * effScale + tOff * sinH * BATTLE_CAMERA_TILT * effScale
             muzzleFlashes.add(MuzzleFlash(muzzleX, muzzleY, dir, 0f, 0.28f, (if (isHeavyBattleship) 8.5f else 5.5f) * effScale))
 
             repeat(shellsPerTurret) { i ->
@@ -1382,8 +1421,11 @@ class NavalBattleEngine(
         val shipWaterY = horizonY + ship.waterlineOffsetY
         val dir = if (ship.side == Side.LEFT) 1f else -1f
         val effScale = ship.effectiveScale
-        val localHitX = ((hitX - ship.x) * dir / effScale).coerceIn(-42f, 42f)
-        val localHitY = ((hitY - shipWaterY) / effScale).coerceIn(-18f, -3f)
+        val cosH = cos(ship.headingAngle)
+        val sinH = kotlin.math.sin(ship.headingAngle)
+        val projCos = if (abs(cosH) >= 0.25f) cosH else if (cosH >= 0f) 0.25f else -0.25f
+        val localHitX = ((hitX - ship.x) * dir / (effScale * projCos)).coerceIn(-42f, 42f)
+        val localHitY = ((hitY - shipWaterY - localHitX * sinH * BATTLE_CAMERA_TILT * effScale) / effScale).coerceIn(-18f, -3f)
 
         val updatedHardpoints = ship.hardpoints.toMutableList()
         var nearestIdx = -1
@@ -1405,8 +1447,8 @@ class NavalBattleEngine(
             updatedHardpoints[nearestIdx] = targetHp.copy(hp = nextPartHp)
             if (nextPartHp <= 0f) {
                 bonusHullDmg = 14f
-                val worldHpX = ship.x + targetHp.localX * dir * effScale
-                val worldHpY = shipWaterY + targetHp.localY * effScale
+                val worldHpX = ship.x + targetHp.localX * dir * cosH * effScale
+                val worldHpY = shipWaterY + targetHp.localX * sinH * BATTLE_CAMERA_TILT * effScale + targetHp.localY * effScale
                 explosions.add(ExplosionBurst(worldHpX, worldHpY, 0f, 0.92f, 18f * effScale))
                 repeat(5) {
                     spawnSmoke(worldHpX, worldHpY - 2f, (rng.nextFloat() - 0.5f) * 12f, -12f - rng.nextFloat() * 7f, 4.0f, dark = true)
@@ -1514,7 +1556,7 @@ class NavalBattleEngine(
             wreckage.add(
                 WreckagePiece(
                     x = (centerX + (rng.nextFloat() * 2f - 1f) * spread * 0.85f).coerceIn(16f, worldW - 16f),
-                    waterlineY = waterlineY + (rng.nextFloat() - 0.5f) * 3f,
+                    waterlineY = (waterlineY + (rng.nextFloat() - 0.5f) * 3f).coerceAtLeast(horizonY + 1.5f),
                     vx = (rng.nextFloat() - 0.5f) * 2.2f - 0.5f,
                     width = if (isOil) 16f + rng.nextFloat() * 14f else 4.5f + rng.nextFloat() * 6.5f,
                     height = if (isOil) 2.2f else 2.0f + rng.nextFloat() * 2.2f,
@@ -1547,13 +1589,14 @@ class NavalBattleEngine(
         while (wrIter.hasNext()) {
             val wr = wrIter.next()
             val na = wr.age + dt
-            if (na >= wr.duration) {
+            val nx = wr.x + wr.vx * dt
+            if (na >= wr.duration || nx < -wr.width || nx > worldW + wr.width) {
                 wrIter.remove()
             } else {
                 if (wr.burning && rng.nextFloat() < dt * 1.4f) {
-                    spawnSmoke(wr.x, wr.waterlineY - 2f, -2.5f - stormFactor * 3f, -5f, 2.5f, dark = true)
+                    spawnSmoke(nx, wr.waterlineY - 2f, -2.5f - stormFactor * 3f, -5f, 2.5f, dark = true)
                 }
-                wrIter.set(wr.copy(x = wr.x + wr.vx * dt, age = na, bobPhase = wr.bobPhase + dt * 1.3f))
+                wrIter.set(wr.copy(x = nx, age = na, bobPhase = wr.bobPhase + dt * 1.3f))
             }
         }
 

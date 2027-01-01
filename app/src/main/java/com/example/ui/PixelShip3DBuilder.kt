@@ -1,5 +1,6 @@
 package com.example.ui
 
+import com.example.battle.BATTLE_CAMERA_TILT
 import com.example.battle.ShipClass
 import com.example.battle.ShipRole
 import com.example.ui.PixelShipSprites.IDX_CAMO
@@ -33,7 +34,7 @@ import kotlin.math.sqrt
  */
 internal object PixelShip3DBuilder {
 
-    const val CAMERA_TILT_16 = 0.24f
+    const val CAMERA_TILT_16 = BATTLE_CAMERA_TILT
     const val CAMERA_TILT_8 = 0.22f
 
     fun cameraTilt(hiRes: Boolean): Float = if (hiRes) CAMERA_TILT_16 else CAMERA_TILT_8
@@ -123,54 +124,44 @@ internal object PixelShip3DBuilder {
         val isCruiser = shipClass.role == ShipRole.CRUISER
 
         // Class hull dimensions in sprite-grid units (16-bit 270p vs 8-bit 180p)
-        val halfLen = if (hiRes) {
-            when {
-                shipClass == ShipClass.YAMATO || shipClass == ShipClass.IOWA -> 54f
-                isCapital -> 50f
-                isCruiser -> 41f
-                else -> 31f
-            }
-        } else {
-            when {
-                shipClass == ShipClass.YAMATO || shipClass == ShipClass.IOWA -> 37f
-                isCapital -> 34f
-                isCruiser -> 28f
-                else -> 21f
-            }
-        }
-        val maxBeam = if (hiRes) {
-            when {
-                shipClass == ShipClass.YAMATO -> 9.8f
-                isCapital -> 8.6f
-                isCruiser -> 6.4f
-                else -> 4.6f
-            }
-        } else {
-            when {
-                shipClass == ShipClass.YAMATO -> 6.8f
-                isCapital -> 6.0f
-                isCruiser -> 4.5f
-                else -> 3.4f
-            }
-        }
-        val freeboard = if (hiRes) {
-            when {
-                isCapital -> 10.2f
-                isCruiser -> 9.0f
-                else -> 7.6f
-            }
-        } else {
-            when {
-                isCapital -> 6.8f
-                isCruiser -> 5.8f
-                else -> 4.9f
-            }
-        }
-        val bowSheerRise = if (hiRes) {
-            if (isCapital) 3.2f else 2.2f
-        } else {
-            if (isCapital) 2.0f else 1.4f
-        }
+        val sScale = if (hiRes) 1.0f else 0.68f
+        val halfLen = shipClass.halfLength * (if (hiRes) 1.02f else 0.70f)
+        val maxBeam = (when (shipClass) {
+            ShipClass.YAMATO -> 10.2f
+            ShipClass.BISMARCK -> 9.0f
+            ShipClass.KING_GEORGE_V -> 8.8f
+            ShipClass.IOWA -> 8.2f
+            ShipClass.SCHARNHORST -> 7.0f
+            ShipClass.COUNTY_CRUISER -> 6.8f
+            ShipClass.HEAVY_CRUISER -> 6.4f
+            ShipClass.TAKAO -> 6.2f
+            ShipClass.CORVETTE -> 5.2f
+            ShipClass.Z_DESTROYER -> 4.9f
+            ShipClass.FLETCHER_DESTROYER, ShipClass.FRIGATE -> 4.6f
+            ShipClass.KAGERO_DESTROYER -> 4.4f
+        }) * sScale
+        val freeboard = (when (shipClass) {
+            ShipClass.KING_GEORGE_V -> 11.4f
+            ShipClass.YAMATO, ShipClass.BISMARCK -> 10.4f
+            ShipClass.IOWA -> 9.8f
+            ShipClass.COUNTY_CRUISER -> 10.0f
+            ShipClass.HEAVY_CRUISER -> 8.8f
+            ShipClass.SCHARNHORST -> 8.4f
+            ShipClass.TAKAO -> 8.2f
+            ShipClass.CORVETTE -> 8.0f
+            ShipClass.FRIGATE, ShipClass.Z_DESTROYER -> 7.8f
+            ShipClass.FLETCHER_DESTROYER -> 7.2f
+            ShipClass.KAGERO_DESTROYER -> 6.6f
+        }) * sScale
+        val bowSheerRise = (when (shipClass) {
+            ShipClass.IOWA -> 4.2f
+            ShipClass.SCHARNHORST -> 3.8f
+            ShipClass.YAMATO, ShipClass.BISMARCK, ShipClass.Z_DESTROYER, ShipClass.CORVETTE -> 3.4f
+            ShipClass.TAKAO, ShipClass.HEAVY_CRUISER -> 2.8f
+            ShipClass.FLETCHER_DESTROYER, ShipClass.FRIGATE -> 2.4f
+            ShipClass.KAGERO_DESTROYER -> 2.0f
+            ShipClass.KING_GEORGE_V, ShipClass.COUNTY_CRUISER -> 1.3f
+        }) * sScale
         val redBeltH = if (hiRes) {
             (2.2f + heel * 0.55f).coerceIn(1.2f, 3.2f)
         } else {
@@ -180,16 +171,15 @@ internal object PixelShip3DBuilder {
         val tilt = cameraTilt(hiRes)
         val cosY = cos(worldYaw)
         val sinY = sin(worldYaw)
-        val sScale = if (hiRes) 1.0f else 0.68f
         val step = if (hiRes) 0.55f else 0.60f
 
         // Compute tight bounding canvas that accommodates full 360° swing without clipping masts or bow
         val maxProjX = (halfLen * abs(cosY) + maxBeam * abs(sinY)).roundToInt() + (if (hiRes) 12 else 8)
         val maxProjZ = (halfLen * abs(sinY) + maxBeam * abs(cosY)) * tilt
         val superHeight = if (hiRes) {
-            if (isCapital) 40 else if (isCruiser) 32 else 26
+            if (isCapital || shipClass == ShipClass.TAKAO) 42 else if (isCruiser) 34 else 26
         } else {
-            if (isCapital) 28 else if (isCruiser) 22 else 18
+            if (isCapital || shipClass == ShipClass.TAKAO) 30 else if (isCruiser) 24 else 18
         }
         val w = maxProjX * 2 + 4
         val topSpace = superHeight + maxProjZ.roundToInt() + 6
@@ -357,7 +347,13 @@ internal object PixelShip3DBuilder {
             val slopeX = (nextBeam - prevBeam) / (0.04f * halfLen * 2f)
 
             val bowRise = ((u - 0.72f) / 0.28f).coerceAtLeast(0f)
-            val deckY = -freeboard - bowRise * bowSheerRise
+            // Distinctive raised forecastle step on Royal Navy Frigate & Corvette and turtleback sweep on Kagero
+            val forecastleLift = when {
+                (shipClass == ShipClass.FRIGATE || shipClass == ShipClass.CORVETTE) && u > 0.44f -> 2.1f * sScale
+                shipClass == ShipClass.KAGERO_DESTROYER && u > 0.62f -> 1.3f * sScale
+                else -> 0f
+            }
+            val deckY = -freeboard - bowRise * bowSheerRise - forecastleLift
 
             // Draw port (-1) and starboard (+1) curved outer armor skin
             for (sideSign in intArrayOf(-1, 1)) {
@@ -381,17 +377,26 @@ internal object PixelShip3DBuilder {
                         u > 0.965f -> IDX_STEEL_RIM // sharp bright clipper prow cutwater
                         u < 0.025f -> IDX_HULL_DEEP
                         else -> {
-                            val camoStripe = when (shipClass) {
-                                ShipClass.BISMARCK -> hiRes && ly < deckY + 4.4f && (
-                                    (lx in -29f..-24f) || (lx in -15f..-10f) || (lx in 11f..16f) || (lx in 23f..28f)
-                                    )
-                                ShipClass.KING_GEORGE_V -> hiRes && ly in (deckY + 1.5f)..(deckY + 4.8f) && lx in -20f..-8f
-                                else -> false
+                            val colCamo = when (shipClass) {
+                                ShipClass.BISMARCK -> if (hiRes && ly < deckY + 5.0f) {
+                                    when {
+                                        (lx in -31f..-25f) || (lx in 11f..17f) -> IDX_CAMO
+                                        (lx in -16f..-10f) || (lx in 24f..30f) -> IDX_CHAR
+                                        else -> 0
+                                    }
+                                } else 0
+                                ShipClass.YAMATO -> if (hiRes && u > 0.91f && ly in (deckY + 1.0f)..(deckY + 3.4f)) IDX_WINDOW else 0
+                                ShipClass.KING_GEORGE_V -> if (hiRes && (
+                                    (ly in (deckY + 1.2f)..(deckY + 5.2f) && lx in -24f..-8f) ||
+                                    (ly in (deckY + 2.5f)..(deckY + 6.5f) && lx in 10f..24f)
+                                )) IDX_CAMO else 0
+                                ShipClass.IOWA -> if (hiRes && ly > deckY + 4.4f) IDX_HULL_DARK else 0
+                                ShipClass.COUNTY_CRUISER -> if (hiRes && ly in (deckY + 1.5f)..(deckY + 4.6f) && lx in -18f..12f) IDX_CAMO else 0
+                                ShipClass.SCHARNHORST -> if (hiRes && ((lx in -18f..-13f) || (lx in 14f..19f))) IDX_CHAR else 0
+                                else -> 0
                             }
                             when {
-                                camoStripe && shipClass == ShipClass.BISMARCK && (lx > 20f || lx < -20f) -> IDX_CAMO
-                                camoStripe && shipClass == ShipClass.BISMARCK -> IDX_CHAR
-                                camoStripe -> IDX_CAMO
+                                colCamo != 0 -> colCamo
                                 hiRes && abs(ly - (deckY + 3.0f)) < 0.45f && ((lx * 0.22f).roundToInt() and 1) == 0 && u in 0.14f..0.82f ->
                                     IDX_WINDOW // illuminated hull portholes wrapping smoothly around both flanks
                                 else -> shadeSteel(rnx, rnz, hiRes, sunlitLift = hFrac > 0.72f && bowRise > 0.2f)
@@ -442,103 +447,293 @@ internal object PixelShip3DBuilder {
         val dY = -freeboard
         val bridgeWinCol = dY - (if (hiRes) 10.5f else 7.2f)
 
-        if (isCapital) {
-            // Lower armored casemate citadel deck + stern aircraft crane
-            box3D(cx = -1f * sScale, yBottom = dY, cz = 0f, hx = 21f * sScale, bh = 4.6f * sScale, hz = maxBeam * 0.62f, topCol = IDX_TEAK_DECK)
-            box3D(cx = -15f * sScale, yBottom = dY - 1f * sScale, cz = 0f, hx = 4.5f * sScale, bh = 3.5f * sScale, hz = maxBeam * 0.78f, topCol = IDX_HULL_MID)
-            box3D(cx = 10f * sScale, yBottom = dY - 1f * sScale, cz = 0f, hx = 4.5f * sScale, bh = 3.5f * sScale, hz = maxBeam * 0.78f, topCol = IDX_HULL_MID)
-            // Stern crane boom
-            val crX = -halfLen + 9f * sScale
-            line3D(crX, dY, 0f, crX, dY - 8f * sScale, 0f, IDX_HULL_DARK, thick = true)
-            line3D(crX, dY - 8f * sScale, 0f, crX - 6f * sScale, dY - 12f * sScale, 0f, IDX_STEEL_RIM)
-        } else if (isCruiser) {
-            box3D(cx = -1f * sScale, yBottom = dY, cz = 0f, hx = 16f * sScale, bh = 3.8f * sScale, hz = maxBeam * 0.60f, topCol = IDX_TEAK_DECK)
-        } else {
-            box3D(cx = 1f * sScale, yBottom = dY, cz = 0f, hx = 10f * sScale, bh = 2.8f * sScale, hz = maxBeam * 0.58f, topCol = IDX_HULL_MID)
-            if (shipClass == ShipClass.FLETCHER_DESTROYER) {
-                cylinder3D(-10f * sScale, dY, 0f, 2.2f * sScale, 2.2f * sScale, 2.6f * sScale, 0f, IDX_HULL_DARK)
+        when (shipClass) {
+            ShipClass.YAMATO -> {
+                // Broad Yamato central citadel + waist secondary turrets + tall stern lattice crane
+                box3D(-2f * sScale, dY, 0f, 19f * sScale, 4.8f * sScale, maxBeam * 0.60f, topCol = IDX_TEAK_DECK)
+                box3D(-14f * sScale, dY - 0.8f * sScale, 0f, 4.5f * sScale, 3.6f * sScale, maxBeam * 0.82f, topCol = IDX_HULL_MID)
+                box3D(10f * sScale, dY - 0.8f * sScale, 0f, 4.5f * sScale, 3.6f * sScale, maxBeam * 0.82f, topCol = IDX_HULL_MID)
+                val crX = -halfLen + 8f * sScale
+                line3D(crX, dY, 0f, crX, dY - 10f * sScale, 0f, IDX_HULL_DARK, thick = true)
+                line3D(crX, dY - 10f * sScale, 0f, crX - 7f * sScale, dY - 14f * sScale, 0f, IDX_STEEL_RIM)
+            }
+            ShipClass.BISMARCK -> {
+                // Wide armored superstructure + distinctive aft aircraft hangar + twin wing casemates
+                box3D(-1f * sScale, dY, 0f, 20f * sScale, 4.6f * sScale, maxBeam * 0.64f, topCol = IDX_TEAK_DECK)
+                box3D(-17f * sScale, dY - 4.4f * sScale, 0f, 4.8f * sScale, 4.8f * sScale, maxBeam * 0.50f, topCol = IDX_HULL_LIGHT)
+                box3D(9f * sScale, dY - 1f * sScale, 0f, 4.2f * sScale, 3.4f * sScale, maxBeam * 0.80f, topCol = IDX_HULL_MID)
+            }
+            ShipClass.IOWA -> {
+                // Long sleek US deckhouse + aft radar mainmast + stern catapult crane
+                box3D(-1f * sScale, dY, 0f, 19f * sScale, 4.2f * sScale, maxBeam * 0.56f, topCol = IDX_TEAK_DECK)
+                val crX = -halfLen + 9f * sScale
+                line3D(crX, dY, 0f, crX, dY - 7f * sScale, 0f, IDX_HULL_DARK)
+                line3D(crX, dY - 7f * sScale, 0f, crX - 5f * sScale, dY - 10f * sScale, 0f, IDX_STEEL_RIM)
+            }
+            ShipClass.KING_GEORGE_V -> {
+                // Full-width British flush citadel + aft tripod mainmast
+                box3D(-1f * sScale, dY, 0f, 20f * sScale, 4.6f * sScale, maxBeam * 0.66f, topCol = IDX_HULL_MID)
+                val aftM = -19.5f * sScale
+                line3D(aftM, dY - 4.4f * sScale, 0f, aftM - 1f * sScale, dY - 19f * sScale, 0f, IDX_STEEL_RIM, thick = true)
+                line3D(aftM + 2.5f * sScale, dY - 4.4f * sScale, -2.2f * sScale, aftM - 0.5f * sScale, dY - 14f * sScale, 0f, IDX_HULL_DARK)
+                line3D(aftM + 2.5f * sScale, dY - 4.4f * sScale, 2.2f * sScale, aftM - 0.5f * sScale, dY - 14f * sScale, 0f, IDX_HULL_DARK)
+            }
+            ShipClass.SCHARNHORST -> {
+                // Long streamlined German battlecruiser deckhouse + far-aft mainmast
+                box3D(-2f * sScale, dY, 0f, 16f * sScale, 3.8f * sScale, maxBeam * 0.58f, topCol = IDX_TEAK_DECK)
+                val aftM = -18.5f * sScale
+                line3D(aftM, dY - 3.6f * sScale, 0f, aftM - 0.5f * sScale, dY - 17.5f * sScale, 0f, IDX_STEEL_RIM, thick = true)
+                line3D(aftM, dY - 14f * sScale, -3.5f * sScale, aftM, dY - 14f * sScale, 3.5f * sScale, IDX_STEEL_RIM)
+            }
+            ShipClass.TAKAO -> {
+                // Compact IJN heavy cruiser deckhouse + aft aircraft deck & lattice mainmast
+                box3D(-3f * sScale, dY, 0f, 15f * sScale, 3.5f * sScale, maxBeam * 0.58f, topCol = IDX_TEAK_DECK)
+                val aftM = -20f * sScale
+                line3D(aftM, dY - 3.2f * sScale, 0f, aftM - 1.2f * sScale, dY - 16f * sScale, 0f, IDX_STEEL_RIM)
+            }
+            ShipClass.COUNTY_CRUISER -> {
+                // Long high British County cruiser deckhouse + aft mast behind 3rd funnel
+                box3D(-2f * sScale, dY, 0f, 18f * sScale, 3.8f * sScale, maxBeam * 0.60f, topCol = IDX_HULL_MID)
+                val aftM = -20.5f * sScale
+                line3D(aftM, dY - 3.6f * sScale, 0f, aftM - 1f * sScale, dY - 16f * sScale, 0f, IDX_STEEL_RIM)
+            }
+            ShipClass.HEAVY_CRUISER -> {
+                // Sleek US Baltimore cruiser deckhouse + twin pole masts
+                box3D(-1f * sScale, dY, 0f, 15f * sScale, 3.8f * sScale, maxBeam * 0.58f, topCol = IDX_TEAK_DECK)
+                line3D(-17.5f * sScale, dY - 3.6f * sScale, 0f, -18.5f * sScale, dY - 15.5f * sScale, 0f, IDX_STEEL_RIM)
+            }
+            ShipClass.FLETCHER_DESTROYER -> {
+                box3D(0f, dY, 0f, 10.5f * sScale, 2.8f * sScale, maxBeam * 0.56f, topCol = IDX_HULL_MID)
+                cylinder3D(-7.5f * sScale, dY - 2.6f * sScale, 0f, 2.2f * sScale, 2.2f * sScale, 2.4f * sScale, 0f, IDX_HULL_DARK)
+            }
+            ShipClass.KAGERO_DESTROYER -> {
+                // Low deckhouse + prominent enclosed midships torpedo reload shelter
+                box3D(-1f * sScale, dY, 0f, 11f * sScale, 2.5f * sScale, maxBeam * 0.58f, topCol = IDX_HULL_MID)
+                box3D(-9.5f * sScale, dY - 2.4f * sScale, 0f, 3.2f * sScale, 2.8f * sScale, maxBeam * 0.62f, topCol = IDX_HULL_LIGHT)
+            }
+            ShipClass.Z_DESTROYER -> {
+                // Forward stepped deckhouse + aft mine-deck shelter
+                box3D(1f * sScale, dY, 0f, 11f * sScale, 3.0f * sScale, maxBeam * 0.58f, topCol = IDX_HULL_MID)
+                box3D(-15.5f * sScale, dY, 0f, 4.2f * sScale, 2.6f * sScale, maxBeam * 0.54f, topCol = IDX_HULL_DARK)
+            }
+            ShipClass.FRIGATE -> {
+                // Raised RN forecastle bridge base + aft depth-charge deckhouse
+                box3D(1f * sScale, dY - 1.6f * sScale, 0f, 8.5f * sScale, 2.6f * sScale, maxBeam * 0.60f, topCol = IDX_HULL_MID)
+                box3D(-14f * sScale, dY, 0f, 4.5f * sScale, 3.0f * sScale, maxBeam * 0.52f, topCol = IDX_HULL_LIGHT)
+            }
+            ShipClass.CORVETTE -> {
+                // Compact North Atlantic Flower-class midships boiler casing
+                box3D(-1f * sScale, dY - 1.2f * sScale, 0f, 7.5f * sScale, 2.8f * sScale, maxBeam * 0.64f, topCol = IDX_HULL_MID)
             }
         }
 
-        // Funnels (3D raked smokestacks!)
+        // Funnels (distinct count, rake, thickness, and caps per class!)
         val funnelBaseY = dY - (if (isCapital) 4.4f else if (isCruiser) 3.6f else 2.6f) * sScale
         if (funnelBroken) {
-            cylinder3D(-13f * sScale, funnelBaseY, 0f, 3.5f * sScale, 2.8f * sScale, 3.4f * sScale, -0.5f, IDX_CHAR)
+            cylinder3D(-11f * sScale, funnelBaseY, 0f, 3.4f * sScale, 2.7f * sScale, 3.2f * sScale, -0.5f, IDX_CHAR)
         } else {
             when (shipClass) {
-                ShipClass.IOWA, ShipClass.KING_GEORGE_V, ShipClass.HEAVY_CRUISER, ShipClass.FLETCHER_DESTROYER -> {
-                    cylinder3D(-16.5f * sScale, funnelBaseY, 0f, 2.4f * sScale, 2.0f * sScale, 10.5f * sScale, -2.4f * sScale, IDX_CHAR, IDX_HULL_DARK)
-                    cylinder3D(-7.5f * sScale, funnelBaseY, 0f, 2.4f * sScale, 2.0f * sScale, 11.4f * sScale, -2.4f * sScale, IDX_CHAR, IDX_HULL_DARK)
+                ShipClass.YAMATO -> {
+                    // Iconic single massive steeply swept-back trunked funnel
+                    cylinder3D(-11.5f * sScale, funnelBaseY, 0f, 4.4f * sScale, 3.2f * sScale, 13.8f * sScale, -5.2f * sScale, IDX_CHAR, IDX_HULL_DARK)
                 }
-                else -> {
-                    val r = if (isCapital) 3.8f else 2.6f
-                    val fh = if (isCapital) 12.2f else 9.2f
-                    cylinder3D(-12.5f * sScale, funnelBaseY, 0f, r * sScale, (r * 0.72f) * sScale, fh * sScale, -2.8f * sScale, IDX_CHAR, IDX_HULL_DARK)
+                ShipClass.BISMARCK -> {
+                    // Single towering near-vertical thick funnel with black cowl cap
+                    cylinder3D(-10.0f * sScale, funnelBaseY, 0f, 4.2f * sScale, 3.1f * sScale, 13.2f * sScale, -0.9f * sScale, IDX_CHAR, IDX_CHAR)
+                }
+                ShipClass.IOWA -> {
+                    // Twin sleek sharply raked US funnels
+                    cylinder3D(-14.5f * sScale, funnelBaseY, 0f, 2.4f * sScale, 1.9f * sScale, 11.0f * sScale, -3.4f * sScale, IDX_CHAR, IDX_HULL_DARK)
+                    cylinder3D(-4.5f * sScale, funnelBaseY, 0f, 2.4f * sScale, 1.9f * sScale, 12.2f * sScale, -3.4f * sScale, IDX_CHAR, IDX_HULL_DARK)
+                }
+                ShipClass.KING_GEORGE_V -> {
+                    // Twin upright vertical Royal Navy funnels (zero rake!)
+                    cylinder3D(-14.5f * sScale, funnelBaseY, 0f, 2.6f * sScale, 2.2f * sScale, 11.4f * sScale, 0f, IDX_CHAR, IDX_HULL_DARK)
+                    cylinder3D(-5.0f * sScale, funnelBaseY, 0f, 2.6f * sScale, 2.2f * sScale, 11.8f * sScale, 0f, IDX_CHAR, IDX_HULL_DARK)
+                }
+                ShipClass.COUNTY_CRUISER -> {
+                    // Unmistakable THREE raked British County-class funnels!
+                    cylinder3D(-16.5f * sScale, funnelBaseY, 0f, 1.9f * sScale, 1.6f * sScale, 10.6f * sScale, -2.6f * sScale, IDX_CHAR, IDX_HULL_DARK)
+                    cylinder3D(-9.5f * sScale, funnelBaseY, 0f, 1.9f * sScale, 1.6f * sScale, 11.2f * sScale, -2.6f * sScale, IDX_CHAR, IDX_HULL_DARK)
+                    cylinder3D(-2.5f * sScale, funnelBaseY, 0f, 1.9f * sScale, 1.6f * sScale, 11.6f * sScale, -2.6f * sScale, IDX_CHAR, IDX_HULL_DARK)
+                }
+                ShipClass.HEAVY_CRUISER -> {
+                    // Twin tall raked US Baltimore funnels
+                    cylinder3D(-13.5f * sScale, funnelBaseY, 0f, 2.3f * sScale, 1.9f * sScale, 10.8f * sScale, -2.5f * sScale, IDX_CHAR, IDX_HULL_DARK)
+                    cylinder3D(-5.0f * sScale, funnelBaseY, 0f, 2.3f * sScale, 1.9f * sScale, 11.5f * sScale, -2.5f * sScale, IDX_CHAR, IDX_HULL_DARK)
+                }
+                ShipClass.SCHARNHORST -> {
+                    // Single broad raked Kriegsmarine funnel with dark cap
+                    cylinder3D(-8.5f * sScale, funnelBaseY, 0f, 3.6f * sScale, 2.5f * sScale, 11.2f * sScale, -2.2f * sScale, IDX_CHAR, IDX_CHAR)
+                }
+                ShipClass.TAKAO -> {
+                    // Heavy swept-back trunked fore funnel + slimmer aft funnel
+                    cylinder3D(-7.5f * sScale, funnelBaseY, 0f, 3.0f * sScale, 2.2f * sScale, 11.4f * sScale, -4.2f * sScale, IDX_CHAR, IDX_HULL_DARK)
+                    cylinder3D(-15.5f * sScale, funnelBaseY, 0f, 1.9f * sScale, 1.6f * sScale, 9.6f * sScale, -2.4f * sScale, IDX_CHAR, IDX_HULL_DARK)
+                }
+                ShipClass.FLETCHER_DESTROYER -> {
+                    // Twin slim upright-raked US destroyer funnels
+                    cylinder3D(-11.5f * sScale, funnelBaseY, 0f, 1.7f * sScale, 1.5f * sScale, 8.6f * sScale, -1.6f * sScale, IDX_CHAR, IDX_HULL_DARK)
+                    cylinder3D(-3.5f * sScale, funnelBaseY, 0f, 1.7f * sScale, 1.5f * sScale, 9.2f * sScale, -1.6f * sScale, IDX_CHAR, IDX_HULL_DARK)
+                }
+                ShipClass.KAGERO_DESTROYER -> {
+                    // Sharply raked unequal Japanese funnels (thick fore, slim aft)
+                    cylinder3D(-4.5f * sScale, funnelBaseY, 0f, 2.3f * sScale, 1.7f * sScale, 9.2f * sScale, -3.2f * sScale, IDX_CHAR, IDX_HULL_DARK)
+                    cylinder3D(-13.0f * sScale, funnelBaseY, 0f, 1.5f * sScale, 1.3f * sScale, 7.6f * sScale, -2.6f * sScale, IDX_CHAR, IDX_HULL_DARK)
+                }
+                ShipClass.Z_DESTROYER -> {
+                    // Twin dark-capped German funnels (tall forward stack)
+                    cylinder3D(-4.0f * sScale, funnelBaseY, 0f, 2.1f * sScale, 1.7f * sScale, 9.8f * sScale, -1.8f * sScale, IDX_CHAR, IDX_CHAR)
+                    cylinder3D(-12.0f * sScale, funnelBaseY, 0f, 1.8f * sScale, 1.5f * sScale, 8.2f * sScale, -1.6f * sScale, IDX_CHAR, IDX_CHAR)
+                }
+                ShipClass.FRIGATE -> {
+                    // Single tall upright Royal Navy funnel
+                    cylinder3D(-6.5f * sScale, funnelBaseY - 1.2f * sScale, 0f, 2.0f * sScale, 1.7f * sScale, 9.6f * sScale, 0f, IDX_CHAR, IDX_HULL_DARK)
+                }
+                ShipClass.CORVETTE -> {
+                    // Single chunky midships Flower-class vertical smokestack
+                    cylinder3D(-4.5f * sScale, funnelBaseY - 0.8f * sScale, 0f, 2.6f * sScale, 2.1f * sScale, 9.2f * sScale, -0.4f * sScale, IDX_CHAR, IDX_CAMO)
                 }
             }
         }
 
-        // Forward Bridge Tower / Pagoda / Mast
-        val bridgeX = (if (isCapital) 3.5f else if (isCruiser) 4.0f else 4.5f) * sScale
+        // Forward Bridge Tower / Pagoda / Queen Anne's Mansion / Castle / Wheelhouse
+        val bridgeX = (when (shipClass) {
+            ShipClass.COUNTY_CRUISER -> 6.0f
+            ShipClass.TAKAO -> 3.0f
+            ShipClass.IOWA -> 5.5f
+            ShipClass.KING_GEORGE_V -> 4.5f
+            ShipClass.SCHARNHORST -> 5.0f
+            ShipClass.Z_DESTROYER, ShipClass.KAGERO_DESTROYER -> 6.0f
+            ShipClass.CORVETTE -> 3.0f
+            else -> if (isCapital) 3.5f else if (isCruiser) 4.0f else 4.8f
+        }) * sScale
+
         if (bridgeBroken) {
             box3D(bridgeX, funnelBaseY, 0f, 5.2f * sScale, 4.0f * sScale, maxBeam * 0.48f, topCol = IDX_CHAR, forceCol = IDX_CHAR)
             line3D(bridgeX - 1f, funnelBaseY - 4f * sScale, 0f, bridgeX + 2f, funnelBaseY - 10f * sScale, 1f, IDX_HULL_DARK)
         } else {
             when (shipClass) {
                 ShipClass.YAMATO -> {
-                    box3D(bridgeX, funnelBaseY, 0f, 6.2f * sScale, 6.5f * sScale, maxBeam * 0.56f, IDX_HULL_LIGHT, accentWindowY = bridgeWinCol)
-                    box3D(bridgeX + 0.5f * sScale, funnelBaseY - 6.5f * sScale, 0f, 4.8f * sScale, 5.5f * sScale, maxBeam * 0.66f, IDX_HULL_LIGHT, accentWindowY = bridgeWinCol - 4.5f * sScale)
-                    box3D(bridgeX + 0.5f * sScale, funnelBaseY - 12.0f * sScale, 0f, 3.3f * sScale, 4.8f * sScale, maxBeam * 0.36f, IDX_HULL_LIGHT)
-                    // Towering pagoda tripod mast & rangefinder wings
-                    val mTop = funnelBaseY - 23.5f * sScale
-                    line3D(bridgeX + 0.5f * sScale, funnelBaseY - 16.5f * sScale, 0f, bridgeX + 0.8f * sScale, mTop, 0f, IDX_STEEL_RIM, thick = true)
-                    line3D(bridgeX, mTop + 4f * sScale, -5.5f * sScale, bridgeX, mTop + 4f * sScale, 5.5f * sScale, IDX_STEEL_RIM)
+                    // Towering 4-tier Japanese pagoda mast + wide cross-rangefinder
+                    box3D(bridgeX, funnelBaseY, 0f, 6.4f * sScale, 6.2f * sScale, maxBeam * 0.56f, IDX_HULL_LIGHT, accentWindowY = bridgeWinCol)
+                    box3D(bridgeX + 0.5f * sScale, funnelBaseY - 6.2f * sScale, 0f, 5.0f * sScale, 5.4f * sScale, maxBeam * 0.66f, IDX_HULL_LIGHT, accentWindowY = bridgeWinCol - 4.4f * sScale)
+                    box3D(bridgeX + 0.6f * sScale, funnelBaseY - 11.6f * sScale, 0f, 3.6f * sScale, 4.8f * sScale, maxBeam * 0.42f, IDX_HULL_LIGHT)
+                    box3D(bridgeX + 0.7f * sScale, funnelBaseY - 16.4f * sScale, 0f, 2.2f * sScale, 3.2f * sScale, maxBeam * 0.28f, IDX_STEEL_RIM)
+                    val mTop = funnelBaseY - 25.5f * sScale
+                    line3D(bridgeX + 0.7f * sScale, funnelBaseY - 19.2f * sScale, 0f, bridgeX + 1.0f * sScale, mTop, 0f, IDX_STEEL_RIM, thick = true)
+                    line3D(bridgeX + 0.5f * sScale, funnelBaseY - 18.0f * sScale, -6.2f * sScale, bridgeX + 0.5f * sScale, funnelBaseY - 18.0f * sScale, 6.2f * sScale, IDX_STEEL_RIM, thick = true)
                 }
                 ShipClass.BISMARCK -> {
+                    // Iconic wide projecting German armored bridge wings + tripod mast
                     box3D(bridgeX, funnelBaseY, 0f, 6.4f * sScale, 6.0f * sScale, maxBeam * 0.58f, IDX_HULL_LIGHT, accentWindowY = bridgeWinCol)
-                    // Iconic armored bridge wings projecting sideways
-                    box3D(bridgeX + 1.0f * sScale, funnelBaseY - 4.5f * sScale, 0f, 2.5f * sScale, 2.4f * sScale, maxBeam * 0.86f, IDX_HULL_LIGHT)
-                    box3D(bridgeX + 0.5f * sScale, funnelBaseY - 6.0f * sScale, 0f, 3.8f * sScale, 5.2f * sScale, maxBeam * 0.40f, IDX_HULL_LIGHT)
+                    box3D(bridgeX + 1.0f * sScale, funnelBaseY - 4.5f * sScale, 0f, 2.5f * sScale, 2.4f * sScale, maxBeam * 0.90f, IDX_HULL_LIGHT)
+                    box3D(bridgeX + 0.5f * sScale, funnelBaseY - 6.0f * sScale, 0f, 3.8f * sScale, 5.4f * sScale, maxBeam * 0.42f, IDX_HULL_LIGHT)
                     val mTop = funnelBaseY - 21.5f * sScale
-                    line3D(bridgeX, funnelBaseY - 11f * sScale, 0f, bridgeX + 0.5f * sScale, mTop, 0f, IDX_STEEL_RIM, thick = true)
+                    line3D(bridgeX, funnelBaseY - 11.2f * sScale, 0f, bridgeX + 0.5f * sScale, mTop, 0f, IDX_STEEL_RIM, thick = true)
                     line3D(bridgeX - 3f * sScale, funnelBaseY - 10f * sScale, -2.5f * sScale, bridgeX + 0.3f * sScale, mTop + 5f * sScale, 0f, IDX_HULL_DARK)
                     line3D(bridgeX - 3f * sScale, funnelBaseY - 10f * sScale, 2.5f * sScale, bridgeX + 0.3f * sScale, mTop + 5f * sScale, 0f, IDX_HULL_DARK)
                     line3D(bridgeX, mTop + 4.5f * sScale, -5.0f * sScale, bridgeX, mTop + 4.5f * sScale, 5.0f * sScale, IDX_STEEL_RIM)
-                    line3D(bridgeX + 0.5f * sScale, mTop + 1f * sScale, 0f, -15f * sScale, funnelBaseY - 11.5f * sScale, 0f, IDX_HULL_LIGHT)
                 }
-                ShipClass.IOWA, ShipClass.KING_GEORGE_V -> {
-                    box3D(bridgeX + 1.0f * sScale, funnelBaseY, 0f, 6.0f * sScale, 5.8f * sScale, maxBeam * 0.55f, IDX_HULL_LIGHT, accentWindowY = bridgeWinCol)
-                    box3D(bridgeX + 1.5f * sScale, funnelBaseY - 5.8f * sScale, 0f, 3.6f * sScale, 4.8f * sScale, maxBeam * 0.42f, IDX_HULL_LIGHT)
-                    val mTop = funnelBaseY - 20.0f * sScale
-                    line3D(bridgeX + 1.5f * sScale, funnelBaseY - 10.5f * sScale, 0f, bridgeX + 1.8f * sScale, mTop, 0f, IDX_STEEL_RIM, thick = true)
-                    line3D(bridgeX + 1.5f * sScale, mTop + 4f * sScale, -4.5f * sScale, bridgeX + 1.5f * sScale, mTop + 4f * sScale, 4.5f * sScale, IDX_STEEL_RIM)
+                ShipClass.IOWA -> {
+                    // Slender rounded US armored conning tower + tall lattice radar mast + aft mainmast
+                    box3D(bridgeX, funnelBaseY, 0f, 5.0f * sScale, 5.4f * sScale, maxBeam * 0.50f, IDX_HULL_LIGHT, accentWindowY = bridgeWinCol)
+                    cylinder3D(bridgeX + 0.8f * sScale, funnelBaseY - 5.4f * sScale, 0f, 2.8f * sScale, 2.6f * sScale, 6.8f * sScale, 0f, IDX_HULL_LIGHT, IDX_STEEL_RIM)
+                    val mTop = funnelBaseY - 22.0f * sScale
+                    line3D(bridgeX + 0.8f * sScale, funnelBaseY - 12.0f * sScale, 0f, bridgeX + 0.8f * sScale, mTop, 0f, IDX_STEEL_RIM, thick = true)
+                    line3D(bridgeX + 0.8f * sScale, mTop + 3.2f * sScale, -4.2f * sScale, bridgeX + 0.8f * sScale, mTop + 3.2f * sScale, 4.2f * sScale, IDX_STEEL_RIM)
+                    line3D(-17.5f * sScale, funnelBaseY, 0f, -18.5f * sScale, funnelBaseY - 16.5f * sScale, 0f, IDX_STEEL_RIM)
                 }
-                ShipClass.SCHARNHORST, ShipClass.HEAVY_CRUISER -> {
-                    box3D(bridgeX, funnelBaseY, 0f, 5.0f * sScale, 5.0f * sScale, maxBeam * 0.54f, IDX_HULL_LIGHT, accentWindowY = bridgeWinCol)
-                    box3D(bridgeX + 0.5f * sScale, funnelBaseY - 5.0f * sScale, 0f, 2.8f * sScale, 3.8f * sScale, maxBeam * 0.42f, IDX_HULL_LIGHT)
-                    val mTop = funnelBaseY - 17.5f * sScale
-                    line3D(bridgeX + 0.5f * sScale, funnelBaseY - 8.5f * sScale, 0f, bridgeX + 0.8f * sScale, mTop, 0f, IDX_STEEL_RIM, thick = true)
-                    line3D(bridgeX + 0.5f * sScale, mTop + 3.5f * sScale, -3.8f * sScale, bridgeX + 0.5f * sScale, mTop + 3.5f * sScale, 3.8f * sScale, IDX_STEEL_RIM)
+                ShipClass.KING_GEORGE_V -> {
+                    // Massive flat-topped boxy Royal Navy "Queen Anne's Mansion" citadel block
+                    box3D(bridgeX, funnelBaseY, 0f, 7.6f * sScale, 8.6f * sScale, maxBeam * 0.66f, IDX_HULL_LIGHT, accentWindowY = bridgeWinCol - 1.5f * sScale)
+                    box3D(bridgeX - 1.0f * sScale, funnelBaseY - 8.6f * sScale, 0f, 4.4f * sScale, 2.8f * sScale, maxBeam * 0.44f, IDX_HULL_LIGHT)
+                    val mTop = funnelBaseY - 19.5f * sScale
+                    line3D(bridgeX - 2.0f * sScale, funnelBaseY - 11.0f * sScale, 0f, bridgeX - 2.2f * sScale, mTop, 0f, IDX_STEEL_RIM, thick = true)
+                    line3D(bridgeX - 2.0f * sScale, mTop + 3.0f * sScale, -4.6f * sScale, bridgeX - 2.0f * sScale, mTop + 3.0f * sScale, 4.6f * sScale, IDX_STEEL_RIM)
                 }
-                else -> {
-                    box3D(bridgeX, funnelBaseY, 0f, 4.2f * sScale, 4.2f * sScale, maxBeam * 0.58f, IDX_HULL_LIGHT, accentWindowY = bridgeWinCol)
+                ShipClass.SCHARNHORST -> {
+                    // Tall narrow German battlecruiser command tower + hooded rangefinder
+                    box3D(bridgeX, funnelBaseY, 0f, 4.6f * sScale, 6.2f * sScale, maxBeam * 0.54f, IDX_HULL_LIGHT, accentWindowY = bridgeWinCol)
+                    box3D(bridgeX + 0.6f * sScale, funnelBaseY - 6.2f * sScale, 0f, 2.8f * sScale, 4.6f * sScale, maxBeam * 0.40f, IDX_HULL_LIGHT)
+                    val mTop = funnelBaseY - 19.0f * sScale
+                    line3D(bridgeX + 0.5f * sScale, funnelBaseY - 10.5f * sScale, 0f, bridgeX + 0.7f * sScale, mTop, 0f, IDX_STEEL_RIM, thick = true)
+                    line3D(bridgeX + 0.5f * sScale, mTop + 3.5f * sScale, -4.0f * sScale, bridgeX + 0.5f * sScale, mTop + 3.5f * sScale, 4.0f * sScale, IDX_STEEL_RIM)
+                }
+                ShipClass.TAKAO -> {
+                    // Massive castle-like 3-tier IJN heavy cruiser pagoda bridge dominating forward half!
+                    box3D(bridgeX, funnelBaseY, 0f, 6.4f * sScale, 6.4f * sScale, maxBeam * 0.64f, IDX_HULL_LIGHT, accentWindowY = bridgeWinCol)
+                    box3D(bridgeX + 0.4f * sScale, funnelBaseY - 6.4f * sScale, 0f, 4.8f * sScale, 5.2f * sScale, maxBeam * 0.54f, IDX_HULL_LIGHT, accentWindowY = bridgeWinCol - 4.2f * sScale)
+                    box3D(bridgeX + 0.6f * sScale, funnelBaseY - 11.6f * sScale, 0f, 3.0f * sScale, 3.8f * sScale, maxBeam * 0.36f, IDX_STEEL_RIM)
+                    val mTop = funnelBaseY - 21.5f * sScale
+                    line3D(bridgeX + 0.5f * sScale, funnelBaseY - 15.0f * sScale, 0f, bridgeX + 0.5f * sScale, mTop, 0f, IDX_STEEL_RIM, thick = true)
+                    line3D(bridgeX + 0.5f * sScale, mTop + 3.8f * sScale, -4.4f * sScale, bridgeX + 0.5f * sScale, mTop + 3.8f * sScale, 4.4f * sScale, IDX_STEEL_RIM)
+                }
+                ShipClass.COUNTY_CRUISER -> {
+                    // Tall blocky Royal Navy bridge tower forward of the 3 stacks
+                    box3D(bridgeX, funnelBaseY, 0f, 4.6f * sScale, 6.8f * sScale, maxBeam * 0.60f, IDX_HULL_LIGHT, accentWindowY = bridgeWinCol)
+                    val mTop = funnelBaseY - 17.0f * sScale
+                    line3D(bridgeX - 0.8f * sScale, funnelBaseY - 6.8f * sScale, 0f, bridgeX - 1.2f * sScale, mTop, 0f, IDX_STEEL_RIM, thick = true)
+                    line3D(bridgeX - 1.0f * sScale, mTop + 3.5f * sScale, -3.8f * sScale, bridgeX - 1.0f * sScale, mTop + 3.5f * sScale, 3.8f * sScale, IDX_STEEL_RIM)
+                }
+                ShipClass.HEAVY_CRUISER -> {
+                    // Compact stepped US Baltimore bridge + sleek foremast
+                    box3D(bridgeX, funnelBaseY, 0f, 4.8f * sScale, 4.6f * sScale, maxBeam * 0.52f, IDX_HULL_LIGHT, accentWindowY = bridgeWinCol)
+                    box3D(bridgeX + 0.5f * sScale, funnelBaseY - 4.6f * sScale, 0f, 2.6f * sScale, 3.4f * sScale, maxBeam * 0.38f, IDX_HULL_LIGHT)
+                    val mTop = funnelBaseY - 16.5f * sScale
+                    line3D(bridgeX + 0.5f * sScale, funnelBaseY - 8.0f * sScale, 0f, bridgeX + 0.8f * sScale, mTop, 0f, IDX_STEEL_RIM, thick = true)
+                    line3D(bridgeX + 0.5f * sScale, mTop + 3.0f * sScale, -3.5f * sScale, bridgeX + 0.5f * sScale, mTop + 3.0f * sScale, 3.5f * sScale, IDX_STEEL_RIM)
+                }
+                ShipClass.KAGERO_DESTROYER -> {
+                    // Tall narrow sloped IJN destroyer bridge + raked tripod mast
+                    box3D(bridgeX, funnelBaseY, 0f, 3.8f * sScale, 5.4f * sScale, maxBeam * 0.56f, IDX_HULL_LIGHT, accentWindowY = bridgeWinCol)
+                    val mTop = funnelBaseY - 14.5f * sScale
+                    line3D(bridgeX - 0.5f * sScale, funnelBaseY - 5.2f * sScale, 0f, bridgeX - 1.8f * sScale, mTop, 0f, IDX_STEEL_RIM)
+                    line3D(bridgeX - 1.2f * sScale, mTop + 3.0f * sScale, -3.0f * sScale, bridgeX - 1.2f * sScale, mTop + 3.0f * sScale, 3.0f * sScale, IDX_STEEL_RIM)
+                }
+                ShipClass.Z_DESTROYER -> {
+                    // Boxy German Kriegsmarine bridge + heavy angled foremast
+                    box3D(bridgeX, funnelBaseY, 0f, 4.8f * sScale, 4.8f * sScale, maxBeam * 0.62f, IDX_HULL_LIGHT, accentWindowY = bridgeWinCol)
+                    val mTop = funnelBaseY - 14.0f * sScale
+                    line3D(bridgeX, funnelBaseY - 4.8f * sScale, 0f, bridgeX + 0.6f * sScale, mTop, 0f, IDX_STEEL_RIM, thick = true)
+                    line3D(bridgeX + 0.4f * sScale, mTop + 3.0f * sScale, -3.4f * sScale, bridgeX + 0.4f * sScale, mTop + 3.0f * sScale, 3.4f * sScale, IDX_STEEL_RIM)
+                }
+                ShipClass.FRIGATE -> {
+                    // Tall narrow RN wheelhouse perched on raised forecastle
+                    box3D(bridgeX, funnelBaseY - 1.2f * sScale, 0f, 3.6f * sScale, 4.6f * sScale, maxBeam * 0.56f, IDX_HULL_LIGHT, accentWindowY = bridgeWinCol)
+                    val mTop = funnelBaseY - 14.0f * sScale
+                    line3D(bridgeX - 1.0f * sScale, funnelBaseY - 5.6f * sScale, 0f, bridgeX - 1.0f * sScale, mTop, 0f, IDX_STEEL_RIM)
+                }
+                ShipClass.CORVETTE -> {
+                    // Compact Flower-class open wheelhouse + tall forward mast
+                    box3D(bridgeX, funnelBaseY - 0.8f * sScale, 0f, 3.4f * sScale, 3.8f * sScale, maxBeam * 0.58f, IDX_HULL_LIGHT, accentWindowY = bridgeWinCol)
+                    val mTop = funnelBaseY - 12.8f * sScale
+                    line3D(bridgeX + 1.2f * sScale, funnelBaseY - 4.4f * sScale, 0f, bridgeX + 1.2f * sScale, mTop, 0f, IDX_STEEL_RIM)
+                }
+                ShipClass.FLETCHER_DESTROYER -> {
+                    // Open square US Fletcher bridge + compact pole mast
+                    box3D(bridgeX, funnelBaseY, 0f, 4.2f * sScale, 4.0f * sScale, maxBeam * 0.58f, IDX_HULL_LIGHT, accentWindowY = bridgeWinCol)
                     val mTop = funnelBaseY - 13.0f * sScale
-                    line3D(bridgeX, funnelBaseY - 4.2f * sScale, 0f, bridgeX + 0.4f * sScale, mTop, 0f, IDX_STEEL_RIM)
+                    line3D(bridgeX, funnelBaseY - 4.0f * sScale, 0f, bridgeX + 0.4f * sScale, mTop, 0f, IDX_STEEL_RIM)
                     line3D(bridgeX, mTop + 3f * sScale, -3.2f * sScale, bridgeX, mTop + 3f * sScale, 3.2f * sScale, IDX_STEEL_RIM)
                 }
             }
         }
 
         // ---------------------------------------------------------------------
-        // 3. ARMORED BARBETTES + 3D-PROJECTED TURRET MOUNTS (BACK-TO-FRONT)
+        // 3. ARMORED BARBETTES + CLASS-AUTHENTIC 3D TURRET LAYOUTS
         // ---------------------------------------------------------------------
-        val mainBarrels = if (shipClass == ShipClass.YAMATO || shipClass == ShipClass.IOWA) 3 else 2
         val mounts = ArrayList<TurretMount>(4)
 
         fun addMount3D(rawX: Float, elevOnDeck: Float, isFore: Boolean, barrels: Int, cap: Boolean, barbetteH: Float) {
             val u = ((rawX + halfLen) / (halfLen * 2f)).coerceIn(0f, 1f)
             val bowRise = ((u - 0.72f) / 0.28f).coerceAtLeast(0f)
-            val localDeckY = dY - bowRise * bowSheerRise
+            val fcLift = when {
+                (shipClass == ShipClass.FRIGATE || shipClass == ShipClass.CORVETTE) && u > 0.44f -> 2.1f * sScale
+                shipClass == ShipClass.KAGERO_DESTROYER && u > 0.62f -> 1.3f * sScale
+                else -> 0f
+            }
+            val localDeckY = dY - bowRise * bowSheerRise - fcLift
             if (barbetteH > 0.2f) {
                 val br = (if (cap) 4.0f else 2.6f) * sScale
                 cylinder3D(rawX, localDeckY, 0f, br, br, barbetteH, 0f, IDX_HULL_DARK)
@@ -559,18 +754,83 @@ internal object PixelShip3DBuilder {
             )
         }
 
-        if (isCapital) {
-            addMount3D(21f * sScale, 1.0f * sScale, isFore = true, barrels = mainBarrels, cap = true, barbetteH = 3.8f * sScale)
-            addMount3D(33f * sScale, 1.0f * sScale, isFore = true, barrels = mainBarrels, cap = true, barbetteH = 1.6f * sScale)
-            addMount3D(-24f * sScale, 1.0f * sScale, isFore = false, barrels = mainBarrels, cap = true, barbetteH = 3.4f * sScale)
-            addMount3D(-35f * sScale, 1.0f * sScale, isFore = false, barrels = 2, cap = true, barbetteH = 1.4f * sScale)
-        } else if (isCruiser) {
-            addMount3D(18f * sScale, 0.8f * sScale, isFore = true, barrels = 2, cap = true, barbetteH = 2.8f * sScale)
-            addMount3D(28f * sScale, 0.8f * sScale, isFore = true, barrels = 2, cap = true, barbetteH = 1.2f * sScale)
-            addMount3D(-25f * sScale, 0.8f * sScale, isFore = false, barrels = 2, cap = true, barbetteH = 1.8f * sScale)
-        } else {
-            addMount3D(16f * sScale, 0.8f * sScale, isFore = true, barrels = 1, cap = false, barbetteH = 1.5f * sScale)
-            addMount3D(-19f * sScale, 0.8f * sScale, isFore = false, barrels = 1, cap = false, barbetteH = 1.0f * sScale)
+        when (shipClass) {
+            ShipClass.BISMARCK -> {
+                // 4 twin turrets: Anton, Bruno (fore) + Caesar, Dora (aft)
+                addMount3D(20f * sScale, 1.0f * sScale, isFore = true, barrels = 2, cap = true, barbetteH = 3.8f * sScale)
+                addMount3D(32f * sScale, 1.0f * sScale, isFore = true, barrels = 2, cap = true, barbetteH = 1.6f * sScale)
+                addMount3D(-23f * sScale, 1.0f * sScale, isFore = false, barrels = 2, cap = true, barbetteH = 3.4f * sScale)
+                addMount3D(-34f * sScale, 1.0f * sScale, isFore = false, barrels = 2, cap = true, barbetteH = 1.4f * sScale)
+            }
+            ShipClass.YAMATO -> {
+                // 3 colossal triple 18.1" turrets: 2 superfiring fore, 1 aft
+                addMount3D(21f * sScale, 1.0f * sScale, isFore = true, barrels = 3, cap = true, barbetteH = 4.0f * sScale)
+                addMount3D(34f * sScale, 1.0f * sScale, isFore = true, barrels = 3, cap = true, barbetteH = 1.8f * sScale)
+                addMount3D(-28f * sScale, 1.0f * sScale, isFore = false, barrels = 3, cap = true, barbetteH = 2.6f * sScale)
+            }
+            ShipClass.IOWA -> {
+                // 3 triple 16" turrets: 2 superfiring fore, 1 aft
+                addMount3D(21f * sScale, 1.0f * sScale, isFore = true, barrels = 3, cap = true, barbetteH = 3.8f * sScale)
+                addMount3D(33f * sScale, 1.0f * sScale, isFore = true, barrels = 3, cap = true, barbetteH = 1.6f * sScale)
+                addMount3D(-28f * sScale, 1.0f * sScale, isFore = false, barrels = 3, cap = true, barbetteH = 2.4f * sScale)
+            }
+            ShipClass.KING_GEORGE_V -> {
+                // Iconic RN 3-turret layout: heavy A-turret + twin B-turret fore, heavy Y-turret aft
+                addMount3D(20f * sScale, 1.0f * sScale, isFore = true, barrels = 2, cap = true, barbetteH = 4.0f * sScale)
+                addMount3D(32f * sScale, 1.0f * sScale, isFore = true, barrels = 3, cap = true, barbetteH = 1.5f * sScale)
+                addMount3D(-28f * sScale, 1.0f * sScale, isFore = false, barrels = 3, cap = true, barbetteH = 2.2f * sScale)
+            }
+            ShipClass.SCHARNHORST -> {
+                // 2 fore + 1 aft triple turrets
+                addMount3D(18f * sScale, 0.9f * sScale, isFore = true, barrels = 3, cap = true, barbetteH = 3.0f * sScale)
+                addMount3D(29f * sScale, 0.9f * sScale, isFore = true, barrels = 3, cap = true, barbetteH = 1.3f * sScale)
+                addMount3D(-27f * sScale, 0.9f * sScale, isFore = false, barrels = 3, cap = true, barbetteH = 1.9f * sScale)
+            }
+            ShipClass.TAKAO -> {
+                // Iconic IJN pyramid: 3 fore twin turrets + 1 aft twin turret
+                addMount3D(14f * sScale, 0.8f * sScale, isFore = true, barrels = 2, cap = true, barbetteH = 3.2f * sScale)
+                addMount3D(22f * sScale, 0.8f * sScale, isFore = true, barrels = 2, cap = true, barbetteH = 1.8f * sScale)
+                addMount3D(30f * sScale, 0.8f * sScale, isFore = true, barrels = 2, cap = true, barbetteH = 0.8f * sScale)
+                addMount3D(-27f * sScale, 0.8f * sScale, isFore = false, barrels = 2, cap = true, barbetteH = 1.6f * sScale)
+            }
+            ShipClass.COUNTY_CRUISER -> {
+                // 2 fore + 2 aft twin turrets
+                addMount3D(18f * sScale, 0.8f * sScale, isFore = true, barrels = 2, cap = true, barbetteH = 2.8f * sScale)
+                addMount3D(28f * sScale, 0.8f * sScale, isFore = true, barrels = 2, cap = true, barbetteH = 1.2f * sScale)
+                addMount3D(-24f * sScale, 0.8f * sScale, isFore = false, barrels = 2, cap = true, barbetteH = 2.4f * sScale)
+                addMount3D(-33f * sScale, 0.8f * sScale, isFore = false, barrels = 2, cap = true, barbetteH = 1.0f * sScale)
+            }
+            ShipClass.HEAVY_CRUISER -> {
+                // US Baltimore: 2 fore + 1 aft triple turrets
+                addMount3D(17f * sScale, 0.8f * sScale, isFore = true, barrels = 3, cap = true, barbetteH = 2.8f * sScale)
+                addMount3D(27f * sScale, 0.8f * sScale, isFore = true, barrels = 3, cap = true, barbetteH = 1.2f * sScale)
+                addMount3D(-25f * sScale, 0.8f * sScale, isFore = false, barrels = 3, cap = true, barbetteH = 1.8f * sScale)
+            }
+            ShipClass.FLETCHER_DESTROYER -> {
+                // 2 superfiring fore single turrets + 1 aft
+                addMount3D(13f * sScale, 0.8f * sScale, isFore = true, barrels = 1, cap = false, barbetteH = 2.4f * sScale)
+                addMount3D(21f * sScale, 0.8f * sScale, isFore = true, barrels = 1, cap = false, barbetteH = 1.0f * sScale)
+                addMount3D(-21f * sScale, 0.8f * sScale, isFore = false, barrels = 1, cap = false, barbetteH = 1.2f * sScale)
+            }
+            ShipClass.KAGERO_DESTROYER -> {
+                // Iconic IJN destroyer layout: 1 fore twin + 2 superfiring aft twin turrets!
+                addMount3D(19f * sScale, 0.8f * sScale, isFore = true, barrels = 2, cap = false, barbetteH = 1.4f * sScale)
+                addMount3D(-17f * sScale, 0.8f * sScale, isFore = false, barrels = 2, cap = false, barbetteH = 2.5f * sScale)
+                addMount3D(-25f * sScale, 0.8f * sScale, isFore = false, barrels = 2, cap = false, barbetteH = 1.0f * sScale)
+            }
+            ShipClass.Z_DESTROYER -> {
+                // Narvik class: 1 heavy twin fore + 1 single aft
+                addMount3D(19f * sScale, 0.8f * sScale, isFore = true, barrels = 2, cap = false, barbetteH = 1.6f * sScale)
+                addMount3D(-22f * sScale, 0.8f * sScale, isFore = false, barrels = 1, cap = false, barbetteH = 1.1f * sScale)
+            }
+            ShipClass.FRIGATE -> {
+                addMount3D(17f * sScale, 0.8f * sScale, isFore = true, barrels = 1, cap = false, barbetteH = 1.5f * sScale)
+                addMount3D(-19f * sScale, 0.8f * sScale, isFore = false, barrels = 1, cap = false, barbetteH = 1.0f * sScale)
+            }
+            ShipClass.CORVETTE -> {
+                // Single raised forward bandstand gun only
+                addMount3D(14f * sScale, 0.9f * sScale, isFore = true, barrels = 1, cap = false, barbetteH = 2.8f * sScale)
+            }
         }
 
         mounts.sortBy { it.depth }

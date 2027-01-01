@@ -113,31 +113,50 @@ internal object OledShipVector {
         val isCapital = ship.shipClass.role == ShipRole.BATTLESHIP
         val isCruiser = ship.shipClass.role == ShipRole.CRUISER
         val isEscort = !isCapital && !isCruiser
-        val halfLen = when {
-            ship.shipClass == ShipClass.YAMATO || ship.shipClass == ShipClass.IOWA -> 52f
-            isCapital -> 48f
-            isCruiser -> 40f
-            else -> 31f
+        val halfLen = ship.shipClass.halfLength
+        val maxBeam = when (ship.shipClass) {
+            ShipClass.YAMATO -> 10.2f
+            ShipClass.BISMARCK -> 9.0f
+            ShipClass.KING_GEORGE_V -> 8.8f
+            ShipClass.IOWA -> 8.2f
+            ShipClass.SCHARNHORST -> 7.0f
+            ShipClass.COUNTY_CRUISER -> 6.8f
+            ShipClass.HEAVY_CRUISER -> 6.4f
+            ShipClass.TAKAO -> 6.2f
+            ShipClass.CORVETTE -> 5.2f
+            ShipClass.Z_DESTROYER -> 4.9f
+            ShipClass.FLETCHER_DESTROYER, ShipClass.FRIGATE -> 4.6f
+            ShipClass.KAGERO_DESTROYER -> 4.4f
         }
-        val maxBeam = when {
-            ship.shipClass == ShipClass.YAMATO -> 9.6f
-            isCapital -> 8.5f
-            isCruiser -> 6.4f
-            else -> 4.6f
+        val freeboard = when (ship.shipClass) {
+            ShipClass.KING_GEORGE_V -> 11.4f
+            ShipClass.YAMATO, ShipClass.BISMARCK -> 10.4f
+            ShipClass.IOWA -> 9.8f
+            ShipClass.COUNTY_CRUISER -> 10.0f
+            ShipClass.HEAVY_CRUISER -> 8.8f
+            ShipClass.SCHARNHORST -> 8.4f
+            ShipClass.TAKAO -> 8.2f
+            ShipClass.CORVETTE -> 8.0f
+            ShipClass.FRIGATE, ShipClass.Z_DESTROYER -> 7.8f
+            ShipClass.FLETCHER_DESTROYER -> 7.2f
+            ShipClass.KAGERO_DESTROYER -> 6.6f
         }
-        val freeboard = when {
-            isCapital -> 10.0f
-            isCruiser -> 8.8f
-            else -> 7.4f
+        val bowSheer = when (ship.shipClass) {
+            ShipClass.IOWA -> 4.2f
+            ShipClass.SCHARNHORST -> 3.8f
+            ShipClass.YAMATO, ShipClass.BISMARCK, ShipClass.Z_DESTROYER, ShipClass.CORVETTE -> 3.4f
+            ShipClass.TAKAO, ShipClass.HEAVY_CRUISER -> 2.8f
+            ShipClass.FLETCHER_DESTROYER, ShipClass.FRIGATE -> 2.4f
+            ShipClass.KAGERO_DESTROYER -> 2.0f
+            ShipClass.KING_GEORGE_V, ShipClass.COUNTY_CRUISER -> 1.3f
         }
-        val bowSheer = if (isCapital) 3.2f else 2.2f
 
         val foreBroken = ship.isHardpointDestroyed(HardpointType.FORE_TURRET)
         val aftBroken = ship.isHardpointDestroyed(HardpointType.AFT_TURRET)
         val bridgeBroken = ship.isHardpointDestroyed(HardpointType.BRIDGE)
         val funnelBroken = ship.isHardpointDestroyed(HardpointType.FUNNEL)
 
-        // 0. Sweeping 3D Kelvin Bow Wake & Trailing Aerated Stern Foam Ribbon (drawn under hull)
+        // 0. Sweeping 3D Kelvin Bow Wake & Trailing Aerated Stern Foam Ribbon (clipped strictly to ocean below horizon)
         if (ship.phase != ShipPhase.SINKING || ship.sinkProgress < 0.9f) {
             val bowPt = pt3(halfLen + 1f, 0.2f, 0f)
             val wavePulse = sin(timeSec * 5.2f + ship.id) * 0.8f
@@ -148,18 +167,20 @@ internal object OledShipVector {
             val sternStart = pt3(-halfLen, 0.3f, 0f)
             val sternTrail = pt3(-halfLen - 22f - wavePulse * 3f, 0.4f, 0f)
 
-            drawLine(
-                brush = Brush.linearGradient(listOf(Color.White.copy(alpha = 0.52f), rimColor.copy(alpha = 0.22f), Color.Transparent), bowPt, portWakeTip),
-                start = bowPt, end = portWakeTip, strokeWidth = (1.6f * px).coerceAtLeast(1.4f), cap = StrokeCap.Round
-            )
-            drawLine(
-                brush = Brush.linearGradient(listOf(Color.White.copy(alpha = 0.52f), rimColor.copy(alpha = 0.22f), Color.Transparent), bowPt, stbdWakeTip),
-                start = bowPt, end = stbdWakeTip, strokeWidth = (1.6f * px).coerceAtLeast(1.4f), cap = StrokeCap.Round
-            )
-            drawLine(
-                brush = Brush.linearGradient(listOf(rimColor.copy(alpha = 0.38f), Color.Transparent), sternStart, sternTrail),
-                start = sternStart, end = sternTrail, strokeWidth = (2.8f * px * scale).coerceAtLeast(2f), cap = StrokeCap.Round
-            )
+            clipRect(left = -size.width, top = horizonY * px, right = size.width * 2f, bottom = size.height * 2f) {
+                drawLine(
+                    brush = Brush.linearGradient(listOf(Color.White.copy(alpha = 0.52f), rimColor.copy(alpha = 0.22f), Color.Transparent), bowPt, portWakeTip),
+                    start = bowPt, end = portWakeTip, strokeWidth = (1.6f * px).coerceAtLeast(1.4f), cap = StrokeCap.Round
+                )
+                drawLine(
+                    brush = Brush.linearGradient(listOf(Color.White.copy(alpha = 0.52f), rimColor.copy(alpha = 0.22f), Color.Transparent), bowPt, stbdWakeTip),
+                    start = bowPt, end = stbdWakeTip, strokeWidth = (1.6f * px).coerceAtLeast(1.4f), cap = StrokeCap.Round
+                )
+                drawLine(
+                    brush = Brush.linearGradient(listOf(rimColor.copy(alpha = 0.38f), Color.Transparent), sternStart, sternTrail),
+                    start = sternStart, end = sternTrail, strokeWidth = (2.8f * px * scale).coerceAtLeast(2f), cap = StrokeCap.Round
+                )
+            }
         }
 
         // Helper: 3D depth-sorted shaded box prism with luminous edges and optional bridge windows
@@ -336,8 +357,10 @@ internal object OledShipVector {
             })
         }
 
-        // Clip tightly at waterline only while sinking; allow full 3D oblique bow/stern perspective while afloat
-        val clipBottomPx = if (ship.phase == ShipPhase.SINKING) (waterY + 1.5f) * px else (waterY + 22f * scale) * px
+        // Smoothly tighten waterline clip during initial plunge so angled bows never pop off in one frame
+        val sinkClipBlend = if (ship.phase == ShipPhase.SINKING) (ship.sinkProgress / 0.16f).coerceIn(0f, 1f) else 0f
+        val floatExtra = 24f * scale
+        val clipBottomPx = (waterY + floatExtra * (1f - sinkClipBlend) + 1.5f * sinkClipBlend) * px
         clipRect(left = -size.width, top = -size.height, right = size.width * 2f, bottom = clipBottomPx) {
             // 1. TRUE 3D CURVED WARSHIP HULL (port/starboard flanks + stern transom + full weather deck)
             val stations = 14
@@ -356,8 +379,13 @@ internal object OledShipVector {
                 val rx = -halfLen + u * halfLen * 2f
                 val b = hullHalfBeam(u, maxBeam)
                 val rise = ((u - 0.72f) / 0.28f).coerceAtLeast(0f) * bowSheer
+                val forecastleLift = when {
+                    (ship.shipClass == ShipClass.FRIGATE || ship.shipClass == ShipClass.CORVETTE) && u > 0.44f -> 2.1f
+                    ship.shipClass == ShipClass.KAGERO_DESTROYER && u > 0.62f -> 1.3f
+                    else -> 0f
+                }
                 val topB = b * (1f + ((u - 0.72f) / 0.28f).coerceAtLeast(0f) * 0.24f)
-                val topY = -freeboard - rise
+                val topY = -freeboard - rise - forecastleLift
                 val beltY = -freeboard * 0.36f - rise * 0.2f
                 portTop[i] = pt3(rx, topY, -topB)
                 portBot[i] = pt3(rx, 0.3f, -b)
@@ -418,85 +446,267 @@ internal object OledShipVector {
             // Crisp cutwater bow prow highlight edge
             seg(portBot[stations], portTop[stations], Color.White.copy(alpha = 0.72f), med)
 
-            // 2. Superstructure, Casemates, Funnels, Masts & Rotating 3D Turrets (all depth-sorted!)
+            // 2. Class-Specific 3D Superstructure, Casemates, Funnels, Masts & Rotating Turrets (depth-sorted!)
             val dY = -freeboard
             val supH = if (isCapital) 4.6f else if (isCruiser) 3.8f else 2.8f
             val funnelBaseY = dY - supH
 
-            if (isCapital) {
-                addBox3D(-1f, dY, 0f, 20f, supH, maxBeam * 0.62f, rimDim)
-                addBox3D(-15f, dY - 0.8f, 0f, 4.2f, 3.6f, maxBeam * 0.78f, rimDim)
-                addBox3D(10f, dY - 0.8f, 0f, 4.2f, 3.6f, maxBeam * 0.78f, rimDim)
-            } else if (isCruiser) {
-                addBox3D(-1f, dY, 0f, 15f, supH, maxBeam * 0.58f, rimDim)
-            } else {
-                addBox3D(1f, dY, 0f, 10f, supH, maxBeam * 0.56f, rimDim)
-            }
-
-            // Raked 3D Funnels
             when (ship.shipClass) {
-                ShipClass.IOWA, ShipClass.KING_GEORGE_V, ShipClass.HEAVY_CRUISER, ShipClass.FLETCHER_DESTROYER -> {
-                    addFunnel3D(-16f, funnelBaseY, 2.5f, 2.1f, 10.2f, -2.2f, funnelBroken)
-                    addFunnel3D(-7.5f, funnelBaseY, 2.5f, 2.1f, 11.2f, -2.2f, funnelBroken)
+                ShipClass.YAMATO -> {
+                    addBox3D(-2f, dY, 0f, 19f, supH, maxBeam * 0.60f, rimDim)
+                    addBox3D(-14f, dY - 0.8f, 0f, 4.4f, 3.6f, maxBeam * 0.82f, rimDim)
+                    addBox3D(10f, dY - 0.8f, 0f, 4.4f, 3.6f, maxBeam * 0.82f, rimDim)
                 }
-                else -> {
-                    val r = if (isCapital) 3.8f else 2.6f
-                    val fh = if (isCapital) 12.0f else 9.0f
-                    addFunnel3D(-12.5f, funnelBaseY, r, r * 0.72f, fh, -2.6f, funnelBroken)
+                ShipClass.BISMARCK -> {
+                    addBox3D(-1f, dY, 0f, 20f, supH, maxBeam * 0.64f, rimDim)
+                    addBox3D(-17f, dY - supH, 0f, 4.8f, 4.8f, maxBeam * 0.50f, rimMid)
+                    addBox3D(9f, dY - 0.8f, 0f, 4.2f, 3.4f, maxBeam * 0.80f, rimDim)
+                }
+                ShipClass.IOWA -> {
+                    addBox3D(-1f, dY, 0f, 19f, 4.2f, maxBeam * 0.56f, rimDim)
+                    addMast3D(-17.5f, funnelBaseY, funnelBaseY - 16.5f, 3.6f)
+                }
+                ShipClass.KING_GEORGE_V -> {
+                    addBox3D(-1f, dY, 0f, 20f, supH, maxBeam * 0.66f, rimDim)
+                    addMast3D(-19.5f, funnelBaseY, funnelBaseY - 15.5f, 4.0f)
+                }
+                ShipClass.SCHARNHORST -> {
+                    addBox3D(-2f, dY, 0f, 16f, supH, maxBeam * 0.58f, rimDim)
+                    addMast3D(-18.5f, funnelBaseY, funnelBaseY - 14.5f, 3.6f)
+                }
+                ShipClass.TAKAO -> {
+                    addBox3D(-3f, dY, 0f, 15f, 3.5f, maxBeam * 0.58f, rimDim)
+                    addMast3D(-20f, funnelBaseY, funnelBaseY - 13.0f, 3.0f)
+                }
+                ShipClass.COUNTY_CRUISER -> {
+                    addBox3D(-2f, dY, 0f, 18f, supH, maxBeam * 0.60f, rimDim)
+                    addMast3D(-20.5f, funnelBaseY, funnelBaseY - 13.0f, 3.4f)
+                }
+                ShipClass.HEAVY_CRUISER -> {
+                    addBox3D(-1f, dY, 0f, 15f, supH, maxBeam * 0.58f, rimDim)
+                    addMast3D(-17.5f, funnelBaseY, funnelBaseY - 12.5f, 3.0f)
+                }
+                ShipClass.KAGERO_DESTROYER -> {
+                    addBox3D(-1f, dY, 0f, 11f, 2.5f, maxBeam * 0.58f, rimDim)
+                    addBox3D(-9.5f, dY - 2.4f, 0f, 3.2f, 2.8f, maxBeam * 0.62f, rimMid)
+                }
+                ShipClass.Z_DESTROYER -> {
+                    addBox3D(1f, dY, 0f, 11f, 3.0f, maxBeam * 0.58f, rimDim)
+                    addBox3D(-15.5f, dY, 0f, 4.2f, 2.6f, maxBeam * 0.54f, rimDim)
+                }
+                ShipClass.FRIGATE -> {
+                    addBox3D(1f, dY - 1.2f, 0f, 8.5f, 2.6f, maxBeam * 0.60f, rimDim)
+                    addBox3D(-14f, dY, 0f, 4.5f, 3.0f, maxBeam * 0.52f, rimMid)
+                }
+                ShipClass.CORVETTE -> {
+                    addBox3D(-1f, dY - 0.8f, 0f, 7.5f, 2.8f, maxBeam * 0.64f, rimDim)
+                }
+                ShipClass.FLETCHER_DESTROYER -> {
+                    addBox3D(0f, dY, 0f, 10.5f, supH, maxBeam * 0.56f, rimDim)
                 }
             }
 
-            // Stepped 3D Bridge Tower / Pagoda / Mast
-            val bx = if (isCapital) 3.5f else if (isCruiser) 4.0f else 4.5f
+            // Class-Authentic 3D Funnels (single swept, single upright, twin upright, twin raked, or THREE funnels!)
+            when (ship.shipClass) {
+                ShipClass.YAMATO -> {
+                    addFunnel3D(-11.5f, funnelBaseY, 4.4f, 3.2f, 13.8f, -5.2f, funnelBroken)
+                }
+                ShipClass.BISMARCK -> {
+                    addFunnel3D(-10.0f, funnelBaseY, 4.2f, 3.1f, 13.2f, -0.9f, funnelBroken)
+                }
+                ShipClass.IOWA -> {
+                    addFunnel3D(-14.5f, funnelBaseY, 2.4f, 1.9f, 11.0f, -3.4f, funnelBroken)
+                    addFunnel3D(-4.5f, funnelBaseY, 2.4f, 1.9f, 12.2f, -3.4f, funnelBroken)
+                }
+                ShipClass.KING_GEORGE_V -> {
+                    addFunnel3D(-14.5f, funnelBaseY, 2.6f, 2.2f, 11.4f, 0f, funnelBroken)
+                    addFunnel3D(-5.0f, funnelBaseY, 2.6f, 2.2f, 11.8f, 0f, funnelBroken)
+                }
+                ShipClass.COUNTY_CRUISER -> {
+                    addFunnel3D(-16.5f, funnelBaseY, 1.9f, 1.6f, 10.6f, -2.6f, funnelBroken)
+                    addFunnel3D(-9.5f, funnelBaseY, 1.9f, 1.6f, 11.2f, -2.6f, funnelBroken)
+                    addFunnel3D(-2.5f, funnelBaseY, 1.9f, 1.6f, 11.6f, -2.6f, funnelBroken)
+                }
+                ShipClass.HEAVY_CRUISER -> {
+                    addFunnel3D(-13.5f, funnelBaseY, 2.3f, 1.9f, 10.8f, -2.5f, funnelBroken)
+                    addFunnel3D(-5.0f, funnelBaseY, 2.3f, 1.9f, 11.5f, -2.5f, funnelBroken)
+                }
+                ShipClass.SCHARNHORST -> {
+                    addFunnel3D(-8.5f, funnelBaseY, 3.6f, 2.5f, 11.2f, -2.2f, funnelBroken)
+                }
+                ShipClass.TAKAO -> {
+                    addFunnel3D(-7.5f, funnelBaseY, 3.0f, 2.2f, 11.4f, -4.2f, funnelBroken)
+                    addFunnel3D(-15.5f, funnelBaseY, 1.9f, 1.6f, 9.6f, -2.4f, funnelBroken)
+                }
+                ShipClass.FLETCHER_DESTROYER -> {
+                    addFunnel3D(-11.5f, funnelBaseY, 1.7f, 1.5f, 8.6f, -1.6f, funnelBroken)
+                    addFunnel3D(-3.5f, funnelBaseY, 1.7f, 1.5f, 9.2f, -1.6f, funnelBroken)
+                }
+                ShipClass.KAGERO_DESTROYER -> {
+                    addFunnel3D(-4.5f, funnelBaseY, 2.3f, 1.7f, 9.2f, -3.2f, funnelBroken)
+                    addFunnel3D(-13.0f, funnelBaseY, 1.5f, 1.3f, 7.6f, -2.6f, funnelBroken)
+                }
+                ShipClass.Z_DESTROYER -> {
+                    addFunnel3D(-4.0f, funnelBaseY, 2.1f, 1.7f, 9.8f, -1.8f, funnelBroken)
+                    addFunnel3D(-12.0f, funnelBaseY, 1.8f, 1.5f, 8.2f, -1.6f, funnelBroken)
+                }
+                ShipClass.FRIGATE -> {
+                    addFunnel3D(-6.5f, funnelBaseY, 2.0f, 1.7f, 9.6f, 0f, funnelBroken)
+                }
+                ShipClass.CORVETTE -> {
+                    addFunnel3D(-4.5f, funnelBaseY, 2.6f, 2.1f, 9.2f, -0.4f, funnelBroken)
+                }
+            }
+
+            // Class-Authentic 3D Bridge Tower / Pagoda / Queen Anne's Mansion / Castle / Wheelhouse
+            val bx = when (ship.shipClass) {
+                ShipClass.COUNTY_CRUISER -> 6.0f
+                ShipClass.TAKAO -> 3.0f
+                ShipClass.IOWA -> 5.5f
+                ShipClass.KING_GEORGE_V -> 4.5f
+                ShipClass.SCHARNHORST -> 5.0f
+                ShipClass.Z_DESTROYER, ShipClass.KAGERO_DESTROYER -> 6.0f
+                ShipClass.CORVETTE -> 3.0f
+                else -> if (isCapital) 3.5f else if (isCruiser) 4.0f else 4.8f
+            }
             if (bridgeBroken) {
                 addBox3D(bx, funnelBaseY, 0f, 5.2f, 4.0f, maxBeam * 0.48f, moltenCore, forceFill = hullVoid, topRim = moltenCore)
             } else {
                 when (ship.shipClass) {
                     ShipClass.YAMATO -> {
-                        addBox3D(bx, funnelBaseY, 0f, 6.2f, 6.5f, maxBeam * 0.56f, rimMid, winY = funnelBaseY - 4.4f)
-                        addBox3D(bx + 0.5f, funnelBaseY - 6.5f, 0f, 4.8f, 5.5f, maxBeam * 0.66f, rimMid, winY = funnelBaseY - 9.8f)
-                        addBox3D(bx + 0.5f, funnelBaseY - 12.0f, 0f, 3.2f, 4.8f, maxBeam * 0.36f, rimBright)
-                        addMast3D(bx + 0.5f, funnelBaseY - 16.5f, funnelBaseY - 24.0f, 5.5f)
+                        addBox3D(bx, funnelBaseY, 0f, 6.4f, 6.2f, maxBeam * 0.56f, rimMid, winY = funnelBaseY - 4.4f)
+                        addBox3D(bx + 0.5f, funnelBaseY - 6.2f, 0f, 5.0f, 5.4f, maxBeam * 0.66f, rimMid, winY = funnelBaseY - 9.6f)
+                        addBox3D(bx + 0.6f, funnelBaseY - 11.6f, 0f, 3.6f, 4.8f, maxBeam * 0.42f, rimBright)
+                        addBox3D(bx + 0.7f, funnelBaseY - 16.4f, 0f, 2.2f, 3.2f, maxBeam * 0.28f, rimBright)
+                        addMast3D(bx + 0.7f, funnelBaseY - 19.2f, funnelBaseY - 25.5f, 6.2f)
                     }
                     ShipClass.BISMARCK -> {
                         addBox3D(bx, funnelBaseY, 0f, 6.4f, 6.0f, maxBeam * 0.58f, rimMid, winY = funnelBaseY - 4.0f)
-                        addBox3D(bx + 1.0f, funnelBaseY - 4.5f, 0f, 2.4f, 2.3f, maxBeam * 0.86f, rimBright)
-                        addBox3D(bx + 0.5f, funnelBaseY - 6.0f, 0f, 3.8f, 5.2f, maxBeam * 0.40f, rimBright)
-                        addMast3D(bx + 0.4f, funnelBaseY - 11.0f, funnelBaseY - 22.0f, 5.0f)
+                        addBox3D(bx + 1.0f, funnelBaseY - 4.5f, 0f, 2.5f, 2.4f, maxBeam * 0.90f, rimBright)
+                        addBox3D(bx + 0.5f, funnelBaseY - 6.0f, 0f, 3.8f, 5.4f, maxBeam * 0.42f, rimBright)
+                        addMast3D(bx + 0.4f, funnelBaseY - 11.2f, funnelBaseY - 21.5f, 5.0f)
                     }
-                    ShipClass.IOWA, ShipClass.KING_GEORGE_V -> {
-                        addBox3D(bx + 1f, funnelBaseY, 0f, 5.8f, 5.8f, maxBeam * 0.55f, rimMid, winY = funnelBaseY - 3.8f)
-                        addBox3D(bx + 1.4f, funnelBaseY - 5.8f, 0f, 3.5f, 4.6f, maxBeam * 0.40f, rimBright)
-                        addMast3D(bx + 1.4f, funnelBaseY - 10.4f, funnelBaseY - 20.5f, 4.5f)
+                    ShipClass.IOWA -> {
+                        addBox3D(bx, funnelBaseY, 0f, 5.0f, 5.4f, maxBeam * 0.50f, rimMid, winY = funnelBaseY - 3.6f)
+                        addFunnel3D(bx + 0.8f, funnelBaseY - 5.4f, 2.8f, 2.6f, 6.8f, 0f, damaged = false)
+                        addMast3D(bx + 0.8f, funnelBaseY - 12.0f, funnelBaseY - 22.0f, 4.2f)
                     }
-                    ShipClass.SCHARNHORST, ShipClass.HEAVY_CRUISER -> {
-                        addBox3D(bx, funnelBaseY, 0f, 5.0f, 5.0f, maxBeam * 0.54f, rimMid, winY = funnelBaseY - 3.4f)
-                        addBox3D(bx + 0.5f, funnelBaseY - 5.0f, 0f, 2.8f, 3.6f, maxBeam * 0.40f, rimBright)
-                        addMast3D(bx + 0.5f, funnelBaseY - 8.6f, funnelBaseY - 17.5f, 3.8f)
+                    ShipClass.KING_GEORGE_V -> {
+                        addBox3D(bx, funnelBaseY, 0f, 7.6f, 8.6f, maxBeam * 0.66f, rimMid, winY = funnelBaseY - 5.2f)
+                        addBox3D(bx - 1.0f, funnelBaseY - 8.6f, 0f, 4.4f, 2.8f, maxBeam * 0.44f, rimBright)
+                        addMast3D(bx - 2.0f, funnelBaseY - 11.0f, funnelBaseY - 19.5f, 4.6f)
                     }
-                    else -> {
-                        addBox3D(bx, funnelBaseY, 0f, 4.2f, 4.2f, maxBeam * 0.56f, rimMid, winY = funnelBaseY - 2.6f)
-                        addMast3D(bx, funnelBaseY - 4.2f, funnelBaseY - 13.0f, 3.2f)
+                    ShipClass.SCHARNHORST -> {
+                        addBox3D(bx, funnelBaseY, 0f, 4.6f, 6.2f, maxBeam * 0.54f, rimMid, winY = funnelBaseY - 3.8f)
+                        addBox3D(bx + 0.6f, funnelBaseY - 6.2f, 0f, 2.8f, 4.6f, maxBeam * 0.40f, rimBright)
+                        addMast3D(bx + 0.5f, funnelBaseY - 10.5f, funnelBaseY - 19.0f, 4.0f)
+                    }
+                    ShipClass.TAKAO -> {
+                        addBox3D(bx, funnelBaseY, 0f, 6.4f, 6.4f, maxBeam * 0.64f, rimMid, winY = funnelBaseY - 4.2f)
+                        addBox3D(bx + 0.4f, funnelBaseY - 6.4f, 0f, 4.8f, 5.2f, maxBeam * 0.54f, rimMid, winY = funnelBaseY - 9.2f)
+                        addBox3D(bx + 0.6f, funnelBaseY - 11.6f, 0f, 3.0f, 3.8f, maxBeam * 0.36f, rimBright)
+                        addMast3D(bx + 0.5f, funnelBaseY - 15.0f, funnelBaseY - 21.5f, 4.4f)
+                    }
+                    ShipClass.COUNTY_CRUISER -> {
+                        addBox3D(bx, funnelBaseY, 0f, 4.6f, 6.8f, maxBeam * 0.60f, rimMid, winY = funnelBaseY - 4.6f)
+                        addMast3D(bx - 0.8f, funnelBaseY - 6.8f, funnelBaseY - 17.0f, 3.8f)
+                    }
+                    ShipClass.HEAVY_CRUISER -> {
+                        addBox3D(bx, funnelBaseY, 0f, 4.8f, 4.6f, maxBeam * 0.52f, rimMid, winY = funnelBaseY - 3.2f)
+                        addBox3D(bx + 0.5f, funnelBaseY - 4.6f, 0f, 2.6f, 3.4f, maxBeam * 0.38f, rimBright)
+                        addMast3D(bx + 0.5f, funnelBaseY - 8.0f, funnelBaseY - 16.5f, 3.5f)
+                    }
+                    ShipClass.KAGERO_DESTROYER -> {
+                        addBox3D(bx, funnelBaseY, 0f, 3.8f, 5.4f, maxBeam * 0.56f, rimMid, winY = funnelBaseY - 3.4f)
+                        addMast3D(bx - 0.6f, funnelBaseY - 5.2f, funnelBaseY - 14.5f, 3.0f)
+                    }
+                    ShipClass.Z_DESTROYER -> {
+                        addBox3D(bx, funnelBaseY, 0f, 4.8f, 4.8f, maxBeam * 0.62f, rimMid, winY = funnelBaseY - 3.0f)
+                        addMast3D(bx, funnelBaseY - 4.8f, funnelBaseY - 14.0f, 3.4f)
+                    }
+                    ShipClass.FRIGATE -> {
+                        addBox3D(bx, funnelBaseY, 0f, 3.6f, 4.6f, maxBeam * 0.56f, rimMid, winY = funnelBaseY - 3.0f)
+                        addMast3D(bx - 1.0f, funnelBaseY - 4.6f, funnelBaseY - 13.5f, 2.8f)
+                    }
+                    ShipClass.CORVETTE -> {
+                        addBox3D(bx, funnelBaseY, 0f, 3.4f, 3.8f, maxBeam * 0.58f, rimMid, winY = funnelBaseY - 2.4f)
+                        addMast3D(bx + 1.2f, funnelBaseY - 3.8f, funnelBaseY - 12.2f, 2.6f)
+                    }
+                    ShipClass.FLETCHER_DESTROYER -> {
+                        addBox3D(bx, funnelBaseY, 0f, 4.2f, 4.0f, maxBeam * 0.58f, rimMid, winY = funnelBaseY - 2.6f)
+                        addMast3D(bx, funnelBaseY - 4.0f, funnelBaseY - 13.0f, 3.2f)
                     }
                 }
             }
 
-            // Rotating 3D Fore & Aft Main Batteries
-            val mainBarrels = if (ship.shipClass == ShipClass.YAMATO || ship.shipClass == ShipClass.IOWA) 3 else 2
+            // Class-Authentic Rotating 3D Fore & Aft Main Batteries
             val foreRecoil = ship.cannonRecoil * 2.8f
             val aftRecoil = maxOf(ship.cannonRecoil * 2.0f, ship.mortarRecoil * 2.4f)
-            if (isCapital) {
-                addTurret3D(21f, dY, 3.8f, ship.foreTurretYaw, ship.foreTurretElevation, foreRecoil, mainBarrels, cap = true, broken = foreBroken)
-                addTurret3D(33f, dY - 0.5f, 1.6f, ship.foreTurretYaw, ship.foreTurretElevation, foreRecoil, mainBarrels, cap = true, broken = foreBroken)
-                addTurret3D(-24f, dY, 3.4f, ship.aftTurretYaw, ship.aftTurretElevation, aftRecoil, mainBarrels, cap = true, broken = aftBroken)
-                addTurret3D(-35f, dY, 1.4f, ship.aftTurretYaw, ship.aftTurretElevation, aftRecoil, 2, cap = true, broken = aftBroken)
-            } else if (isCruiser) {
-                addTurret3D(18f, dY, 2.8f, ship.foreTurretYaw, ship.foreTurretElevation, foreRecoil, 2, cap = true, broken = foreBroken)
-                addTurret3D(28f, dY - 0.4f, 1.2f, ship.foreTurretYaw, ship.foreTurretElevation, foreRecoil, 2, cap = true, broken = foreBroken)
-                addTurret3D(-25f, dY, 1.8f, ship.aftTurretYaw, ship.aftTurretElevation, aftRecoil, 2, cap = true, broken = aftBroken)
-            } else {
-                addTurret3D(16f, dY, 1.5f, ship.foreTurretYaw, ship.foreTurretElevation, foreRecoil, 1, cap = false, broken = foreBroken)
-                addTurret3D(-19f, dY, 1.0f, ship.aftTurretYaw, ship.aftTurretElevation, aftRecoil, 1, cap = false, broken = aftBroken)
+            when (ship.shipClass) {
+                ShipClass.BISMARCK -> {
+                    addTurret3D(20f, dY, 3.8f, ship.foreTurretYaw, ship.foreTurretElevation, foreRecoil, 2, cap = true, broken = foreBroken)
+                    addTurret3D(32f, dY - 0.5f, 1.6f, ship.foreTurretYaw, ship.foreTurretElevation, foreRecoil, 2, cap = true, broken = foreBroken)
+                    addTurret3D(-23f, dY, 3.4f, ship.aftTurretYaw, ship.aftTurretElevation, aftRecoil, 2, cap = true, broken = aftBroken)
+                    addTurret3D(-34f, dY, 1.4f, ship.aftTurretYaw, ship.aftTurretElevation, aftRecoil, 2, cap = true, broken = aftBroken)
+                }
+                ShipClass.YAMATO -> {
+                    addTurret3D(21f, dY, 4.0f, ship.foreTurretYaw, ship.foreTurretElevation, foreRecoil, 3, cap = true, broken = foreBroken)
+                    addTurret3D(34f, dY - 0.5f, 1.8f, ship.foreTurretYaw, ship.foreTurretElevation, foreRecoil, 3, cap = true, broken = foreBroken)
+                    addTurret3D(-28f, dY, 2.6f, ship.aftTurretYaw, ship.aftTurretElevation, aftRecoil, 3, cap = true, broken = aftBroken)
+                }
+                ShipClass.IOWA -> {
+                    addTurret3D(21f, dY, 3.8f, ship.foreTurretYaw, ship.foreTurretElevation, foreRecoil, 3, cap = true, broken = foreBroken)
+                    addTurret3D(33f, dY - 0.6f, 1.6f, ship.foreTurretYaw, ship.foreTurretElevation, foreRecoil, 3, cap = true, broken = foreBroken)
+                    addTurret3D(-28f, dY, 2.4f, ship.aftTurretYaw, ship.aftTurretElevation, aftRecoil, 3, cap = true, broken = aftBroken)
+                }
+                ShipClass.KING_GEORGE_V -> {
+                    addTurret3D(20f, dY, 4.0f, ship.foreTurretYaw, ship.foreTurretElevation, foreRecoil, 2, cap = true, broken = foreBroken)
+                    addTurret3D(32f, dY - 0.3f, 1.5f, ship.foreTurretYaw, ship.foreTurretElevation, foreRecoil, 3, cap = true, broken = foreBroken)
+                    addTurret3D(-28f, dY, 2.2f, ship.aftTurretYaw, ship.aftTurretElevation, aftRecoil, 3, cap = true, broken = aftBroken)
+                }
+                ShipClass.SCHARNHORST -> {
+                    addTurret3D(18f, dY, 3.0f, ship.foreTurretYaw, ship.foreTurretElevation, foreRecoil, 3, cap = true, broken = foreBroken)
+                    addTurret3D(29f, dY - 0.5f, 1.3f, ship.foreTurretYaw, ship.foreTurretElevation, foreRecoil, 3, cap = true, broken = foreBroken)
+                    addTurret3D(-27f, dY, 1.9f, ship.aftTurretYaw, ship.aftTurretElevation, aftRecoil, 3, cap = true, broken = aftBroken)
+                }
+                ShipClass.TAKAO -> {
+                    addTurret3D(14f, dY, 3.2f, ship.foreTurretYaw, ship.foreTurretElevation, foreRecoil, 2, cap = true, broken = foreBroken)
+                    addTurret3D(22f, dY - 0.2f, 1.8f, ship.foreTurretYaw, ship.foreTurretElevation, foreRecoil, 2, cap = true, broken = foreBroken)
+                    addTurret3D(30f, dY - 0.4f, 0.8f, ship.foreTurretYaw, ship.foreTurretElevation, foreRecoil, 2, cap = true, broken = foreBroken)
+                    addTurret3D(-27f, dY, 1.6f, ship.aftTurretYaw, ship.aftTurretElevation, aftRecoil, 2, cap = true, broken = aftBroken)
+                }
+                ShipClass.COUNTY_CRUISER -> {
+                    addTurret3D(18f, dY, 2.8f, ship.foreTurretYaw, ship.foreTurretElevation, foreRecoil, 2, cap = true, broken = foreBroken)
+                    addTurret3D(28f, dY - 0.2f, 1.2f, ship.foreTurretYaw, ship.foreTurretElevation, foreRecoil, 2, cap = true, broken = foreBroken)
+                    addTurret3D(-24f, dY, 2.4f, ship.aftTurretYaw, ship.aftTurretElevation, aftRecoil, 2, cap = true, broken = aftBroken)
+                    addTurret3D(-33f, dY, 1.0f, ship.aftTurretYaw, ship.aftTurretElevation, aftRecoil, 2, cap = true, broken = aftBroken)
+                }
+                ShipClass.HEAVY_CRUISER -> {
+                    addTurret3D(17f, dY, 2.8f, ship.foreTurretYaw, ship.foreTurretElevation, foreRecoil, 3, cap = true, broken = foreBroken)
+                    addTurret3D(27f, dY - 0.4f, 1.2f, ship.foreTurretYaw, ship.foreTurretElevation, foreRecoil, 3, cap = true, broken = foreBroken)
+                    addTurret3D(-25f, dY, 1.8f, ship.aftTurretYaw, ship.aftTurretElevation, aftRecoil, 3, cap = true, broken = aftBroken)
+                }
+                ShipClass.FLETCHER_DESTROYER -> {
+                    addTurret3D(13f, dY, 2.4f, ship.foreTurretYaw, ship.foreTurretElevation, foreRecoil, 1, cap = false, broken = foreBroken)
+                    addTurret3D(21f, dY, 1.0f, ship.foreTurretYaw, ship.foreTurretElevation, foreRecoil, 1, cap = false, broken = foreBroken)
+                    addTurret3D(-21f, dY, 1.2f, ship.aftTurretYaw, ship.aftTurretElevation, aftRecoil, 1, cap = false, broken = aftBroken)
+                }
+                ShipClass.KAGERO_DESTROYER -> {
+                    addTurret3D(19f, dY, 1.4f, ship.foreTurretYaw, ship.foreTurretElevation, foreRecoil, 2, cap = false, broken = foreBroken)
+                    addTurret3D(-17f, dY, 2.5f, ship.aftTurretYaw, ship.aftTurretElevation, aftRecoil, 2, cap = false, broken = aftBroken)
+                    addTurret3D(-25f, dY, 1.0f, ship.aftTurretYaw, ship.aftTurretElevation, aftRecoil, 2, cap = false, broken = aftBroken)
+                }
+                ShipClass.Z_DESTROYER -> {
+                    addTurret3D(19f, dY, 1.6f, ship.foreTurretYaw, ship.foreTurretElevation, foreRecoil, 2, cap = false, broken = foreBroken)
+                    addTurret3D(-22f, dY, 1.1f, ship.aftTurretYaw, ship.aftTurretElevation, aftRecoil, 1, cap = false, broken = aftBroken)
+                }
+                ShipClass.FRIGATE -> {
+                    addTurret3D(17f, dY, 1.5f, ship.foreTurretYaw, ship.foreTurretElevation, foreRecoil, 1, cap = false, broken = foreBroken)
+                    addTurret3D(-19f, dY, 1.0f, ship.aftTurretYaw, ship.aftTurretElevation, aftRecoil, 1, cap = false, broken = aftBroken)
+                }
+                ShipClass.CORVETTE -> {
+                    addTurret3D(14f, dY, 2.8f, ship.foreTurretYaw, ship.foreTurretElevation, foreRecoil, 1, cap = false, broken = foreBroken)
+                }
             }
 
             parts.sortBy { it.depth }
@@ -509,15 +719,16 @@ internal object OledShipVector {
                 val h = (6.5f + flick * 2.1f) * scale * px
                 val w = (3.6f + flick * 0.6f) * scale * px
                 // Soft ambient ember glow on surrounding steel
+                val glowR = (h * 1.45f).coerceAtLeast(1f)
                 drawCircle(
                     brush = Brush.radialGradient(
                         0f to PixelArtPalette.fireOrange.copy(alpha = 0.42f),
                         0.55f to PixelArtPalette.fireCrimson.copy(alpha = 0.16f),
                         1f to Color.Transparent,
                         center = Offset(base.x, base.y - h * 0.35f),
-                        radius = h * 1.45f
+                        radius = glowR
                     ),
-                    radius = h * 1.45f,
+                    radius = glowR,
                     center = Offset(base.x, base.y - h * 0.35f)
                 )
                 // Multi-tongue tapered flame silhouette

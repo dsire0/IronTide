@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.irontide.nvqkpm"
     minSdk = 24
     targetSdk = 37
-    versionCode = 4
-    versionName = "4.0"
+    versionCode = 9
+    versionName = "9.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -64,6 +64,11 @@ android {
     buildConfig = true
   }
   testOptions { unitTests { isIncludeAndroidResources = true } }
+  sourceSets {
+    getByName("main") {
+      assets.srcDirs("src/main/assets", "${rootDir}/public/assets")
+    }
+  }
   dependenciesInfo {
     includeInApk = false
     includeInBundle = true

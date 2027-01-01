@@ -148,14 +148,11 @@ class IronTideEngineTest {
             assertTrue("Expected 8-bit macro-pixels (${m8.pixelSizePx}) > 16-bit (${m16.pixelSizePx})", m8.pixelSizePx > m16.pixelSizePx)
         }
 
-        // Verify PixelGrid 1px sprite outline stamp and Noita dynamic radial light pass
+        // Verify PixelGrid solid fill and Noita dynamic radial light pass
         val unitGrid = com.example.ui.PixelGrid(32, 32)
         unitGrid.clear(0xFF102030.toInt())
-        unitGrid.beginSpriteLayer()
         unitGrid.fillRect(10, 10, 4, 4, 0xFF8090A0.toInt())
-        unitGrid.commitSpriteLayerWithOutline(0xFF010203.toInt())
-        assertEquals("Expected crisp 1px dark outline adjacent to sprite", 0xFF010203.toInt(), unitGrid.pixels[10 * 32 + 9])
-        assertEquals("Expected sprite interior preserved", 0xFF8090A0.toInt(), unitGrid.pixels[10 * 32 + 10])
+        assertEquals("Expected filled pixel interior preserved", 0xFF8090A0.toInt(), unitGrid.pixels[10 * 32 + 10])
         val beforeLight = unitGrid.pixels[10 * 32 + 10]
         unitGrid.addRadialLight(11, 11, 8, 0xFF8020, 0.8f)
         val afterLight = unitGrid.pixels[10 * 32 + 10]
@@ -218,10 +215,9 @@ class IronTideEngineTest {
         assertEquals(1.25f, s1, 0.0001f)
         assertEquals(0.75f, s2, 0.0001f)
 
-        // Hue-shifted 16-bit shading stays strictly in idempotent RGB555 space
+        // 16-bit RGB555 quantization must be strictly idempotent
         val base = com.example.ui.PixelGrid.quantize16Bit(0xFF6E8BA8.toInt())
-        val shaded = com.example.ui.PixelGrid.shadeHue16Bit(base, -8)
-        assertEquals("Hue-shifted 16-bit pixel must remain exact RGB555", com.example.ui.PixelGrid.quantize16Bit(shaded), shaded)
+        assertEquals("Quantized 16-bit pixel must remain exact RGB555", com.example.ui.PixelGrid.quantize16Bit(base), base)
 
         // Dedicated SixteenBitPalette delivers crisp, distinct hue ramps from 8-bit PixelArtPalette
         val day16 = com.example.ui.SixteenBitPalette.resolve(nightFactor = 0f, duskFactor = 0f, lightningFlash = 0f)
@@ -340,7 +336,7 @@ class IronTideEngineTest {
         assertEquals(2, com.example.ui.PixelShipSprites.headingToAspect(1.30f))
         assertEquals(3, com.example.ui.PixelShipSprites.headingToAspect(-0.95f))
         assertEquals(4, com.example.ui.PixelShipSprites.headingToAspect(-1.30f))
-        assertEquals(72, com.example.ui.PixelShipSprites.YAW_STEP_COUNT)
+        assertEquals(36, com.example.ui.PixelShipSprites.YAW_STEP_COUNT)
 
         // Verify continuous turret screen azimuth stays aimed toward enemy right across the 89° -> 91° bow-on crossing!
         val leftYaw89 = com.example.ui.PixelShipSprites.worldYawOf(Side.LEFT, 1.553f)
@@ -414,6 +410,124 @@ class IronTideEngineTest {
         assertTrue("Expected multiple oblique ship aspects during combat maneuvering, saw $seenAspects", seenAspects.size >= 3)
         assertTrue("Expected fighting ships to actively maneuver horizontally, moved=$movedShipsX", movedShipsX >= 2)
         assertTrue("Expected fighting ships to actively maneuver across sea depth, moved=$movedShipsY", movedShipsY >= 2)
+    }
+
+    @Test
+    fun shipsStayInsideMapBoundsHorizonLanesAndAvoidWallJitter() {
+        val engine = NavalBattleEngine(Random(101))
+        // Test narrow 3:2 viewport where big battleships have the tightest margins
+        engine.updateViewport(1500f, 1000f)
+        val prevTargetHeading = HashMap<Int, Float>()
+        var consecutiveRerolls = 0
+        var maxConsecutiveRerolls = 0
+        val prevChanged = HashMap<Int, Boolean>()
+
+        repeat(1600) {
+            engine.step(0.05f)
+            val snap = engine.snapshot()
+            val halfW = snap.worldWidth * 0.5f
+
+            // Non-overlapping depth lanes per side
+            for (side in Side.entries) {
+                val laneY = snap.ships.filter { it.side == side }.sortedBy { it.slotIndex }.map { it.waterlineOffsetY }
+                assertTrue("Expected slot 0 < slot 1 < slot 2 with separation: $laneY", laneY[0] + 3f < laneY[1] && laneY[1] + 3f < laneY[2])
+            }
+
+            for (s in snap.ships) {
+                assertTrue("Ship waterline must stay below horizon, got ${s.waterlineOffsetY}", s.waterlineOffsetY >= 3f)
+                if (s.phase != com.example.battle.ShipPhase.FIGHTING) continue
+                val hullHalfX = (s.shipClass.halfLength * abs(kotlin.math.cos(s.headingAngle)) + 10f * abs(kotlin.math.sin(s.headingAngle))) * s.effectiveScale
+                if (s.side == Side.LEFT) {
+                    assertTrue("Left ship hull clipped left edge: x=${s.x}, half=$hullHalfX", s.x - hullHalfX >= 0f)
+                    assertTrue("Left ship hull crossed center: x=${s.x}, half=$hullHalfX, mid=$halfW", s.x + hullHalfX <= halfW)
+                } else {
+                    assertTrue("Right ship hull crossed center: x=${s.x}, half=$hullHalfX, mid=$halfW", s.x - hullHalfX >= halfW)
+                    assertTrue("Right ship hull clipped right edge: x=${s.x}, half=$hullHalfX, w=${snap.worldWidth}", s.x + hullHalfX <= snap.worldWidth)
+                }
+
+                val changed = prevTargetHeading[s.id]?.let { abs(it - s.targetHeading) > 0.001f } == true
+                if (changed && prevChanged[s.id] == true) {
+                    consecutiveRerolls++
+                    maxConsecutiveRerolls = maxOf(maxConsecutiveRerolls, consecutiveRerolls)
+                } else if (!changed) {
+                    consecutiveRerolls = 0
+                }
+                prevTargetHeading[s.id] = s.targetHeading
+                prevChanged[s.id] = changed
+            }
+
+            for (wr in snap.wreckage) {
+                assertTrue("Wreckage must stay below horizon: ${wr.waterlineY} vs ${snap.horizonY}", wr.waterlineY >= snap.horizonY + 1.5f)
+                assertTrue("Wreckage must cull off-screen: x=${wr.x}", wr.x >= -wr.width && wr.x <= snap.worldWidth + wr.width)
+            }
+        }
+        assertTrue("Expected zero consecutive boundary targetHeading re-roll jitter, saw $maxConsecutiveRerolls", maxConsecutiveRerolls <= 1)
+
+        // Viewport resize should scale fighting ship positions rather than snapping them back to spawn
+        val beforeResize = engine.snapshot()
+        val beforeNorms = beforeResize.ships.filter { it.phase == com.example.battle.ShipPhase.FIGHTING }.associate { it.id to (it.x / beforeResize.worldWidth) }
+        engine.updateViewport(2400f, 1080f)
+        val afterResize = engine.snapshot()
+        for (s in afterResize.ships) {
+            val prevNorm = beforeNorms[s.id] ?: continue
+            val newNorm = s.x / afterResize.worldWidth
+            assertTrue("Expected resize to preserve relative X (was $prevNorm, now $newNorm)", abs(newNorm - prevNorm) < 0.08f)
+        }
+    }
+
+    @Test
+    fun alliesAndAxisFleetsDeployFactionLockedDistinctWarshipClasses() {
+        // 1. Every pair of distinct ShipClass entries must render distinct 3D silhouettes
+        val allClasses = com.example.battle.ShipClass.entries
+        for (hiRes in listOf(true, false)) {
+            val rendered = allClasses.associateWith { cls ->
+                com.example.ui.PixelShipSprites.getShipSpriteForYaw(
+                    shipClass = cls,
+                    hiRes = hiRes,
+                    heelFrame = 0,
+                    bridgeBroken = false,
+                    funnelBroken = false,
+                    worldYaw = 0.85f
+                )
+            }
+            for (i in allClasses.indices) {
+                for (j in i + 1 until allClasses.size) {
+                    val a = rendered[allClasses[i]]!!
+                    val b = rendered[allClasses[j]]!!
+                    val same = a.sprite.width == b.sprite.width &&
+                        a.sprite.height == b.sprite.height &&
+                        a.sprite.pixels.contentEquals(b.sprite.pixels) &&
+                        a.mounts == b.mounts
+                    assertTrue(
+                        "Expected ${allClasses[i]} and ${allClasses[j]} to have distinct silhouettes (hiRes=$hiRes)",
+                        !same
+                    )
+                }
+            }
+        }
+
+        // 2. Left fleet must strictly deploy ALLIES and Right fleet strictly AXIS across combat & reinforcements
+        val engine = NavalBattleEngine(Random(77))
+        val seenLeft = HashSet<com.example.battle.ShipClass>()
+        val seenRight = HashSet<com.example.battle.ShipClass>()
+        repeat(4500) {
+            engine.step(0.05f)
+            val snap = engine.snapshot()
+            val leftActive = snap.ships.filter { it.side == Side.LEFT }
+            val rightActive = snap.ships.filter { it.side == Side.RIGHT }
+            assertEquals("Active Allied ships must all be distinct classes", leftActive.size, leftActive.map { it.shipClass }.toSet().size)
+            assertEquals("Active Axis ships must all be distinct classes", rightActive.size, rightActive.map { it.shipClass }.toSet().size)
+            for (s in leftActive) {
+                assertEquals("Left fleet must be ALLIES: ${s.shipClass}", com.example.battle.Faction.ALLIES, s.shipClass.faction)
+                seenLeft.add(s.shipClass)
+            }
+            for (s in rightActive) {
+                assertEquals("Right fleet must be AXIS: ${s.shipClass}", com.example.battle.Faction.AXIS, s.shipClass.faction)
+                seenRight.add(s.shipClass)
+            }
+        }
+        assertTrue("Expected multiple Allied warship classes deployed over battle, saw $seenLeft", seenLeft.size >= 4)
+        assertTrue("Expected multiple Axis warship classes deployed over battle, saw $seenRight", seenRight.size >= 4)
     }
 
     private fun channelEnergy(stereo: ShortArray, channelOffset: Int): Double {

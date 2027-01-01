@@ -36,6 +36,7 @@ object OledRenderer {
     private val oledLightning = Color(0xFFB8E8FF)
 
     fun DrawScope.render(snap: BattleSnapshot) {
+        if (size.width <= 1f || size.height <= 1f) return
         val worldW = snap.worldWidth.coerceAtLeast(240f)
         val px = size.width / worldW
         val gridW = worldW.toInt() + 1
@@ -55,7 +56,7 @@ object OledRenderer {
             drawRect(
                 color = oledLightning.copy(alpha = (snap.lightningFlash - 0.38f) * 0.22f),
                 topLeft = Offset(-shiftX, -shiftY),
-                size = Size(size.width, horizon * px)
+                size = Size(size.width, (snap.horizonY * px + shiftY).coerceAtLeast(0f))
             )
             drawOledLightning(snap.lightningBoltX, snap.horizonY, px, snap.timeSec)
         }
@@ -76,15 +77,16 @@ object OledRenderer {
             val center = Offset(f.x * px, f.y * px)
             if (f.deployed) {
                 val rem = (1f - f.age / f.duration).coerceIn(0.1f, 1f)
+                val flareR = (32f * px).coerceAtLeast(1f)
                 drawCircle(
                     brush = Brush.radialGradient(
                         0f to Color.White.copy(alpha = rem * 0.9f),
                         0.28f to Color(0xFFFFD878).copy(alpha = rem * 0.38f),
                         1f to Color.Transparent,
                         center = center,
-                        radius = 32f * px
+                        radius = flareR
                     ),
-                    radius = 32f * px,
+                    radius = flareR,
                     center = center
                 )
                 drawLine(Color(0xAA88B8D8), Offset((f.x - 3f) * px, (f.y - 5f) * px), Offset((f.x + 3f) * px, (f.y - 5f) * px), strokeWidth = 1.4f * px)
@@ -250,24 +252,26 @@ object OledRenderer {
                 size = Size(baseHalf * 2.9f, baseHalf * 0.56f),
                 style = Stroke(width = (1.3f * px).coerceAtLeast(1.2f))
             )
-            // Tapered flared water column crown
-            val plumePath = Path().apply {
-                moveTo(wx - baseHalf * 0.68f, wy)
-                quadraticTo(wx - baseHalf * 0.28f, wy - h * 0.65f, wx - baseHalf * 0.52f, wy - h)
-                quadraticTo(wx, wy - h * 1.12f, wx + baseHalf * 0.52f, wy - h)
-                quadraticTo(wx + baseHalf * 0.28f, wy - h * 0.65f, wx + baseHalf * 0.68f, wy)
-                close()
-            }
-            drawPath(
-                path = plumePath,
-                brush = Brush.verticalGradient(
-                    0f to Color.White.copy(alpha = alpha * 0.78f),
-                    0.45f to leftRimCyan.copy(alpha = alpha * 0.55f),
-                    1f to oledWaveDim.copy(alpha = alpha * 0.25f),
-                    startY = wy - h * 1.1f,
-                    endY = wy
+            // Tapered flared water column crown (skip degenerate zero-height gradient on spawn frame)
+            if (h > 0.5f) {
+                val plumePath = Path().apply {
+                    moveTo(wx - baseHalf * 0.68f, wy)
+                    quadraticTo(wx - baseHalf * 0.28f, wy - h * 0.65f, wx - baseHalf * 0.52f, wy - h)
+                    quadraticTo(wx, wy - h * 1.12f, wx + baseHalf * 0.52f, wy - h)
+                    quadraticTo(wx + baseHalf * 0.28f, wy - h * 0.65f, wx + baseHalf * 0.68f, wy)
+                    close()
+                }
+                drawPath(
+                    path = plumePath,
+                    brush = Brush.verticalGradient(
+                        0f to Color.White.copy(alpha = alpha * 0.78f),
+                        0.45f to leftRimCyan.copy(alpha = alpha * 0.55f),
+                        1f to oledWaveDim.copy(alpha = alpha * 0.25f),
+                        startY = wy - h * 1.1f,
+                        endY = wy
+                    )
                 )
-            )
+            }
             // Arcing ballistic spray droplets
             val seed = w.x * 0.71f + w.y * 0.37f
             for (d in 0 until 7) {
@@ -390,8 +394,9 @@ object OledRenderer {
             val t = (e.age / e.duration).coerceIn(0f, 1f)
             val fade = (1f - t) * 0.85f
             val ex = e.x * px
+            val startY = maxOf(snap.horizonY + 4f, e.y + 3f)
             for (r in 0 until 6) {
-                val ry = (horizon + 6 + r * 6) * px
+                val ry = (startY + r * 6f) * px
                 if (ry >= size.height) break
                 val halfW = ((11 - r * 1.5f) * (1f - t * 0.45f) * px).coerceAtLeast(2f)
                 val wobble = sin(snap.timeSec * 9f + r) * 2.5f * px
@@ -497,7 +502,7 @@ object OledRenderer {
                 val frac = li.toFloat() / (lobes - 1).toFloat()
                 val lx = center.x + sin(seed + li * 2.1f + t * 3f) * rad * (0.24f + frac * 0.32f)
                 val ly = center.y - pillarH * frac
-                val lr = rad * (0.58f - frac * 0.16f + t * 0.35f)
+                val lr = (rad * (0.58f - frac * 0.16f + t * 0.35f)).coerceAtLeast(1f)
                 val lobeCore = when {
                     frac < 0.35f -> Color.White
                     frac < 0.7f -> PixelArtPalette.fireYellow
@@ -524,7 +529,7 @@ object OledRenderer {
             val drift = rad * (0.42f + 0.35f * abs(sin(seed + i * 1.9f))) * (0.55f + t * 0.95f)
             val sx = center.x + cos(a) * drift
             val sy = center.y + sin(a) * drift * 0.65f - t * rad * 0.68f
-            val sr = rad * (0.46f + 0.22f * abs(cos(seed + i * 1.4f))) * (0.7f + t * 0.55f)
+            val sr = (rad * (0.46f + 0.22f * abs(cos(seed + i * 1.4f))) * (0.7f + t * 0.55f)).coerceAtLeast(1f)
             drawCircle(
                 brush = Brush.radialGradient(
                     0f to Color(0xFF1F1616).copy(alpha = (0.55f * (0.35f + cool * 0.65f) * (1f - t * 0.65f)).coerceAtLeast(0f)),
@@ -545,7 +550,7 @@ object OledRenderer {
             val dist = rad * (0.18f + 0.38f * abs(sin(seed + i * 2.7f))) * (0.6f + t * 0.6f)
             val fx = center.x + cos(a) * dist
             val fy = center.y + sin(a) * dist * 0.72f - t * rad * 0.34f
-            val fr = rad * (0.44f + 0.22f * abs(cos(seed + i * 3.1f)))
+            val fr = (rad * (0.44f + 0.22f * abs(cos(seed + i * 3.1f)))).coerceAtLeast(1f)
             val innerCol = when {
                 cool < 0.28f -> Color.White
                 cool < 0.55f -> PixelArtPalette.fireYellow

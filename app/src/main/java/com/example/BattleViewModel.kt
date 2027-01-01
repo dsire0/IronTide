@@ -3,11 +3,13 @@ package com.example
 import android.app.Application
 import android.content.Context
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
 import com.example.audio.NavalAudioRouter
 import com.example.battle.BattleSnapshot
 import com.example.battle.NavalBattleEngine
 import com.example.battle.VisualAudioMode
 import com.example.haptics.NavalHaptics
+import com.example.ui.VoxelSpriteBank
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -45,6 +47,7 @@ class BattleViewModel(application: Application) : AndroidViewModel(application) 
     private var lastFrameNs: Long = 0L
 
     init {
+        VoxelSpriteBank.preloadAsync(application.applicationContext, viewModelScope)
         val savedModeName = prefs.getString(KEY_MODE, null)
         val restoredMode = savedModeName?.let { name ->
             VisualAudioMode.entries.firstOrNull { it.name == name }

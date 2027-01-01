@@ -387,7 +387,8 @@ object SixteenBitRenderer {
             NoitaShipRenderer.drawAircraft(grid, a, gx(a.x), gy(a.y), scaleY, snap.nightFactor, snap.lightningFlash)
         }
 
-        // 6. Handcrafted 4-Frame Billowing Pixel Smoke Clouds (lit later by dynamic light pass)
+        // 6. Handcrafted / Voxel Billowing Smoke Clouds (lit later by dynamic light pass)
+        val vfxVoxel = VoxelSpriteBank.tier(hiRes = true)
         val smokeDarkDeep = q(Color(0xFF141820))
         val smokeDarkBody = q(SixteenBitPalette.smokeSootMid)
         val smokeDarkRim = q(SixteenBitPalette.smokeSootRim)
@@ -398,27 +399,39 @@ object SixteenBitRenderer {
         for (idx in snap.smoke.indices) {
             val s = snap.smoke[idx]
             val prog = (s.age / s.duration).coerceIn(0f, 1f)
-            val frame = (prog * smokeSprites.size).toInt().coerceIn(0, smokeSprites.size - 1)
             val spScale = (gs(s.size) / 7).coerceIn(1, 2)
             val alpha = ((1f - prog) * if (s.dark) 0.80f else 0.56f).coerceIn(0.10f, 0.84f)
-            if (s.dark) {
-                smokeLut[PixelSpriteKit.IDX_DARK] = smokeDarkDeep
-                smokeLut[PixelSpriteKit.IDX_MID] = smokeDarkBody
-                smokeLut[PixelSpriteKit.IDX_LIGHT] = smokeDarkRim
+            if (vfxVoxel != null && s.dark) {
+                val frame = (prog * vfxVoxel.smokePlume.size).toInt().coerceIn(0, vfxVoxel.smokePlume.size - 1)
+                grid.blitRgbaSprite(
+                    vfxVoxel.smokePlume[frame],
+                    gx(s.x),
+                    gy(s.y),
+                    flipX = (idx and 1) == 1,
+                    alpha = alpha,
+                    scale = spScale
+                )
             } else {
-                smokeLut[PixelSpriteKit.IDX_DARK] = smokeLightDeep
-                smokeLut[PixelSpriteKit.IDX_MID] = smokeLightBody
-                smokeLut[PixelSpriteKit.IDX_LIGHT] = smokeLightRim
+                val frame = (prog * smokeSprites.size).toInt().coerceIn(0, smokeSprites.size - 1)
+                if (s.dark) {
+                    smokeLut[PixelSpriteKit.IDX_DARK] = smokeDarkDeep
+                    smokeLut[PixelSpriteKit.IDX_MID] = smokeDarkBody
+                    smokeLut[PixelSpriteKit.IDX_LIGHT] = smokeDarkRim
+                } else {
+                    smokeLut[PixelSpriteKit.IDX_DARK] = smokeLightDeep
+                    smokeLut[PixelSpriteKit.IDX_MID] = smokeLightBody
+                    smokeLut[PixelSpriteKit.IDX_LIGHT] = smokeLightRim
+                }
+                grid.blitSpriteBlended(
+                    smokeSprites[frame],
+                    gx(s.x),
+                    gy(s.y),
+                    smokeLut,
+                    alpha = alpha,
+                    flipX = (idx and 1) == 1,
+                    scale = spScale
+                )
             }
-            grid.blitSpriteBlended(
-                smokeSprites[frame],
-                gx(s.x),
-                gy(s.y),
-                smokeLut,
-                alpha = alpha,
-                flipX = (idx and 1) == 1,
-                scale = spScale
-            )
         }
 
         // 7. Dedicated Handcrafted 16-Bit Warships & Smooth 9-Angle Rotating Turrets
@@ -436,16 +449,21 @@ object SixteenBitRenderer {
             )
         }
 
-        // 8. Handcrafted 3-Frame Directional Pixel Muzzle Flashes
+        // 8. Directional Muzzle Flashes (Voxel Sheet Row 1 / Procedural Fallback)
         val muzzleSprites = PixelWorldAndVfxSprites.muzzleFlash16
         for (m in snap.muzzleFlashes) {
             val t = (m.age / m.duration).coerceIn(0f, 1f)
-            val frame = (t * muzzleSprites.size).toInt().coerceIn(0, muzzleSprites.size - 1)
             val mScale = if (m.size >= 7f) 2 else 1
-            grid.blitSprite(muzzleSprites[frame], gx(m.x), gy(m.y), vfxLut, flipX = m.dirX < 0f, scale = mScale)
+            if (vfxVoxel != null) {
+                val frame = (t * 5f).toInt().coerceIn(0, 4)
+                grid.blitRgbaSprite(vfxVoxel.muzzleFlash[frame], gx(m.x), gy(m.y), flipX = m.dirX < 0f, scale = mScale)
+            } else {
+                val frame = (t * muzzleSprites.size).toInt().coerceIn(0, muzzleSprites.size - 1)
+                grid.blitSprite(muzzleSprites[frame], gx(m.x), gy(m.y), vfxLut, flipX = m.dirX < 0f, scale = mScale)
+            }
         }
 
-        // 9. Handcrafted Pixel-Art Munitions (All 8 Types)
+        // 9. Voxel / Handcrafted Pixel-Art Munitions (All 8 Types)
         val torpFrame = ((snap.timeSec * 12f).toInt() and 1)
         val rocketFrame = ((snap.timeSec * 18f).toInt() and 1)
         val mortarFrame = ((snap.timeSec * 10f).toInt() and 1)
@@ -456,27 +474,48 @@ object SixteenBitRenderer {
             val pyPrev = gy(p.prevY)
             val flipX = p.vx < 0f
             val angIdx = PixelAircraftAndOrdnanceSprites.velocityToAngleIndex(p.vx, p.vy)
+            val voxelOrd = vfxVoxel?.munitionForVelocity(p.kind, p.vx, p.vy)
             when (p.kind) {
                 MunitionKind.AP_SHELL -> {
                     grid.blendLine(pxPrev, pyPrev, x, y, fireOrange, 0.72f)
-                    grid.blitSprite(PixelAircraftAndOrdnanceSprites.apShell16[angIdx], x, y, vfxLut, flipX = flipX)
+                    if (voxelOrd != null) {
+                        grid.blitRgbaSprite(voxelOrd.sprite, x, y, flipX = voxelOrd.flipX)
+                    } else {
+                        grid.blitSprite(PixelAircraftAndOrdnanceSprites.apShell16[angIdx], x, y, vfxLut, flipX = flipX)
+                    }
                 }
                 MunitionKind.HE_SALVO -> {
                     grid.blendLine(pxPrev, pyPrev, x, y, fireCrimson, 0.78f)
-                    grid.blitSprite(PixelAircraftAndOrdnanceSprites.heSalvo16[angIdx], x, y, vfxLut, flipX = flipX)
+                    if (voxelOrd != null) {
+                        grid.blitRgbaSprite(voxelOrd.sprite, x, y, flipX = voxelOrd.flipX)
+                    } else {
+                        grid.blitSprite(PixelAircraftAndOrdnanceSprites.heSalvo16[angIdx], x, y, vfxLut, flipX = flipX)
+                    }
                 }
                 MunitionKind.TORPEDO -> {
                     val dir = if (p.vx >= 0f) 1 else -1
                     grid.blendRect(x - dir * 16, y, 8, 1, seaFoam, 0.55f)
-                    grid.blitSprite(PixelAircraftAndOrdnanceSprites.torpedo16[torpFrame], x, y, vfxLut, flipX = flipX)
+                    if (voxelOrd != null) {
+                        grid.blitRgbaSprite(voxelOrd.sprite, x, y, flipX = voxelOrd.flipX)
+                    } else {
+                        grid.blitSprite(PixelAircraftAndOrdnanceSprites.torpedo16[torpFrame], x, y, vfxLut, flipX = flipX)
+                    }
                 }
                 MunitionKind.ROCKET -> {
                     grid.blendLine(pxPrev, pyPrev, x, y, vfxLut[PixelSpriteKit.IDX_GLASS], 0.78f)
-                    grid.blitSprite(PixelAircraftAndOrdnanceSprites.rocket16[angIdx][rocketFrame], x, y, vfxLut, flipX = flipX)
+                    if (voxelOrd != null) {
+                        grid.blitRgbaSprite(voxelOrd.sprite, x, y, flipX = voxelOrd.flipX)
+                    } else {
+                        grid.blitSprite(PixelAircraftAndOrdnanceSprites.rocket16[angIdx][rocketFrame], x, y, vfxLut, flipX = flipX)
+                    }
                 }
                 MunitionKind.MORTAR -> {
                     grid.blendPixel(pxPrev, pyPrev, fireOrange, 0.75f)
-                    grid.blitSprite(PixelAircraftAndOrdnanceSprites.mortar16[mortarFrame], x, y, vfxLut)
+                    if (voxelOrd != null) {
+                        grid.blitRgbaSprite(voxelOrd.sprite, x, y, flipX = voxelOrd.flipX)
+                    } else {
+                        grid.blitSprite(PixelAircraftAndOrdnanceSprites.mortar16[mortarFrame], x, y, vfxLut)
+                    }
                 }
                 MunitionKind.BOMB -> {
                     grid.blitSprite(PixelAircraftAndOrdnanceSprites.bomb16, x, y, vfxLut)
@@ -513,18 +552,34 @@ object SixteenBitRenderer {
             }
         }
 
-        // 11. Handcrafted 5-Frame Cascading Water Geysers
+        // 11. Cascading Water Geysers (Voxel Sheet Row 0 / Procedural Fallback)
         val plumeSprites = PixelWorldAndVfxSprites.waterPlume16
+        val nightTint = 0x1E3C66
+        val nightAmt = (snap.nightFactor * 0.30f).coerceIn(0f, 0.32f)
+        val waterBright = (1f - snap.nightFactor * 0.32f).coerceIn(0.65f, 1f)
         for (w in snap.waterPlumes) {
             val t = (w.age / w.duration).coerceIn(0f, 1f)
-            val frame = (t * plumeSprites.size).toInt().coerceIn(0, plumeSprites.size - 1)
             val pScale = if (gs(w.maxHeight) >= 18) 2 else 1
-            grid.blitSprite(plumeSprites[frame], gx(w.x), gy(w.y), seaLut, scale = pScale)
+            if (vfxVoxel != null) {
+                val frame = (t * vfxVoxel.waterPlume.size).toInt().coerceIn(0, vfxVoxel.waterPlume.size - 1)
+                grid.blitRgbaSprite(
+                    vfxVoxel.waterPlume[frame],
+                    gx(w.x),
+                    gy(w.y),
+                    scale = pScale,
+                    brightness = waterBright,
+                    tintRgb = nightTint,
+                    tintAmount = nightAmt
+                )
+            } else {
+                val frame = (t * plumeSprites.size).toInt().coerceIn(0, plumeSprites.size - 1)
+                grid.blitSprite(plumeSprites[frame], gx(w.x), gy(w.y), seaLut, scale = pScale)
+            }
         }
 
-        // 12. Handcrafted 6-Frame Pixel Explosions, Magazine Pillars & 4-Frame AA Flak
+        // 12. Voxel / Handcrafted Pixel Explosions, Magazine Pillars & AA Flak
         for (e in snap.explosions) {
-            drawNoitaExplosion(grid, e, gx(e.x), gy(e.y), scale, fireGold, flakBlack, sootMid, white)
+            drawNoitaExplosion(grid, e, gx(e.x), gy(e.y), scale, fireGold, flakBlack, sootMid, white, vfxVoxel)
         }
 
         // 13. Storm Rain (drawn BEFORE dynamic light pass so firelight illuminates nearby rain!)
@@ -584,12 +639,18 @@ object SixteenBitRenderer {
         fireGold: Int,
         flakBlack: Int,
         sootMid: Int,
-        white: Int
+        white: Int,
+        vfxVoxel: VoxelSpriteBank.TierAssets?
     ) {
         val t = (e.age / e.duration).coerceIn(0f, 1f)
         val rad = (e.maxRadius * scale * sin(t * PI.toFloat() * 0.85f + 0.25f)).roundToInt().coerceAtLeast(2)
 
         if (e.isFlak) {
+            if (vfxVoxel != null) {
+                val frame = (3 + t * 5f).toInt().coerceIn(3, 7)
+                grid.blitRgbaSprite(vfxVoxel.muzzleFlash[frame], cx, cy, alpha = (1f - t * 0.45f).coerceIn(0.30f, 0.95f))
+                return
+            }
             val flakSheet = PixelWorldAndVfxSprites.flakPuff16
             val frame = (t * flakSheet.size).toInt().coerceIn(0, flakSheet.size - 1)
             val savedOutline = vfxLut[PixelSpriteKit.IDX_OUTLINE]
@@ -603,7 +664,27 @@ object SixteenBitRenderer {
             return
         }
 
-        val alpha = (1f - t * t * 0.65f).coerceIn(0.28f, 1f)
+        val alpha = (1f - t * t * 0.55f).coerceIn(0.30f, 1f)
+        if (vfxVoxel != null) {
+            if (e.isMagazineBlast) {
+                val frame = (t * vfxVoxel.magazineBlast.size).toInt().coerceIn(0, vfxVoxel.magazineBlast.size - 1)
+                val mScale = if (e.maxRadius * scale >= 22f) 2 else 1
+                if (t < 0.50f) {
+                    grid.drawCircleOutline(cx, cy, (rad * (1.25f + t)).roundToInt(), white)
+                }
+                val magAlpha = if (t < 0.80f) 1f else (1f - (t - 0.80f) * 2.5f).coerceIn(0.45f, 1f)
+                grid.blitRgbaSprite(vfxVoxel.magazineBlast[frame], cx, cy + 4, alpha = magAlpha, scale = mScale)
+                return
+            }
+            val frame = (t * vfxVoxel.shellExplosion.size).toInt().coerceIn(0, vfxVoxel.shellExplosion.size - 1)
+            val eScale = if (e.maxRadius * scale >= 15f) 2 else 1
+            if (t < 0.45f) {
+                grid.drawCircleOutline(cx, cy, (rad * (1.05f + t * 0.6f)).roundToInt(), fireGold)
+            }
+            grid.blitRgbaSprite(vfxVoxel.shellExplosion[frame], cx, cy, alpha = alpha, scale = eScale)
+            return
+        }
+
         if (e.isMagazineBlast) {
             val pillarSheet = PixelWorldAndVfxSprites.magazinePillar16
             val pFrame = (t * pillarSheet.size).toInt().coerceIn(0, pillarSheet.size - 1)

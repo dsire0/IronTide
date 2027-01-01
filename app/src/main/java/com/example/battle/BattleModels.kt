@@ -32,21 +32,37 @@ enum class ShipRole {
     FRIGATE
 }
 
+enum class Faction {
+    ALLIES,
+    AXIS
+}
+
+const val BATTLE_CAMERA_TILT = 0.24f
+
 enum class ShipClass(
+    val faction: Faction,
     val role: ShipRole,
     val lengthScale: Float,
     val baseHp: Float,
-    val armorScale: Float
+    val armorScale: Float,
+    val halfLength: Float
 ) {
-    BISMARCK(ShipRole.BATTLESHIP, 1.16f, 185f, 1.25f),
-    YAMATO(ShipRole.BATTLESHIP, 1.22f, 205f, 1.35f),
-    IOWA(ShipRole.BATTLESHIP, 1.18f, 175f, 1.15f),
-    KING_GEORGE_V(ShipRole.BATTLESHIP, 1.12f, 175f, 1.20f),
-    SCHARNHORST(ShipRole.CRUISER, 0.96f, 140f, 1.00f),
-    HEAVY_CRUISER(ShipRole.CRUISER, 0.86f, 125f, 0.90f),
-    FLETCHER_DESTROYER(ShipRole.DESTROYER, 0.68f, 88f, 0.72f),
-    FRIGATE(ShipRole.FRIGATE, 0.58f, 74f, 0.65f),
-    CORVETTE(ShipRole.FRIGATE, 0.50f, 64f, 0.60f)
+    // ALLIES (Side.LEFT): USN & Royal Navy
+    IOWA(Faction.ALLIES, ShipRole.BATTLESHIP, 1.20f, 180f, 1.18f, 52f),
+    KING_GEORGE_V(Faction.ALLIES, ShipRole.BATTLESHIP, 1.12f, 178f, 1.24f, 48f),
+    HEAVY_CRUISER(Faction.ALLIES, ShipRole.CRUISER, 0.88f, 128f, 0.92f, 40f),
+    COUNTY_CRUISER(Faction.ALLIES, ShipRole.CRUISER, 0.92f, 132f, 0.94f, 42f),
+    FLETCHER_DESTROYER(Faction.ALLIES, ShipRole.DESTROYER, 0.68f, 88f, 0.72f, 32f),
+    FRIGATE(Faction.ALLIES, ShipRole.FRIGATE, 0.58f, 74f, 0.65f, 30f),
+    CORVETTE(Faction.ALLIES, ShipRole.FRIGATE, 0.50f, 64f, 0.60f, 26f),
+
+    // AXIS (Side.RIGHT): Kriegsmarine & Imperial Japanese Navy
+    BISMARCK(Faction.AXIS, ShipRole.BATTLESHIP, 1.16f, 188f, 1.26f, 49f),
+    YAMATO(Faction.AXIS, ShipRole.BATTLESHIP, 1.24f, 205f, 1.35f, 53f),
+    SCHARNHORST(Faction.AXIS, ShipRole.CRUISER, 0.96f, 142f, 1.02f, 43f),
+    TAKAO(Faction.AXIS, ShipRole.CRUISER, 0.90f, 130f, 0.92f, 41f),
+    KAGERO_DESTROYER(Faction.AXIS, ShipRole.DESTROYER, 0.67f, 86f, 0.70f, 32f),
+    Z_DESTROYER(Faction.AXIS, ShipRole.DESTROYER, 0.70f, 92f, 0.75f, 33f)
 }
 
 enum class HardpointType {
@@ -139,7 +155,7 @@ data class BattleShipState(
 ) {
     val damageRatio: Float get() = (1f - (hp / maxHp)).coerceIn(0f, 1f)
     val effectiveScale: Float get() = depthScale * shipClass.lengthScale
-    val halfWidth: Float get() = 46f * effectiveScale * (0.48f + 0.52f * kotlin.math.abs(kotlin.math.cos(headingAngle)))
+    val halfWidth: Float get() = shipClass.halfLength * effectiveScale * (0.48f + 0.52f * kotlin.math.abs(kotlin.math.cos(headingAngle)))
 
     fun isHardpointDestroyed(type: HardpointType): Boolean =
         hardpoints.firstOrNull { it.type == type }?.destroyed == true

@@ -64,23 +64,14 @@ data class GridMetrics(
 
 /**
  * Reusable offscreen integer pixel framebuffer supporting:
- * - Strict integer-gridlocked solid & textured pixel fills (rects, convex quads, discs)
+ * - Strict integer-gridlocked solid pixel fills (rects, discs)
  * - Crisp Bresenham lines & Midpoint circles (zero vector anti-aliasing)
  * - Clean pixel-locked integer Porter-Duff alpha compositing (zero crawling dither static)
- * - Reusable sprite scratch buffer for automatic crisp 1px dark silhouette outlines
  * - Fast bounded additive radial pixel lighting (for Noita-style dynamic illumination)
  */
 class PixelGrid(val width: Int, val height: Int) {
 
     val pixels: IntArray = IntArray(width * height)
-
-    // Reusable scratch layer for crisp 1px sprite silhouette outlining (zero per-frame allocs)
-    private val spriteScratch: IntArray = IntArray(width * height)
-    private var spriteMinX = width
-    private var spriteMinY = height
-    private var spriteMaxX = -1
-    private var spriteMaxY = -1
-    private var writingToSprite = false
 
     companion object {
         // Curated high-contrast 8-bit console palette (vivid day/dusk + clean nocturnal separation)
@@ -179,21 +170,6 @@ class PixelGrid(val width: Int, val height: Int) {
             return (0xFF shl 24) or (r shl 16) or (g shl 8) or b
         }
 
-        /**
-         * Hue-shifted 16-bit pixel shading: cools shadows slightly toward blue and warms
-         * highlights slightly toward ivory/gold, then snaps cleanly to 15-bit RGB555.
-         */
-        fun shadeHue16Bit(argb: Int, delta: Int): Int {
-            if (delta == 0) return quantize16Bit(argb)
-            val dr = if (delta > 0) delta + (delta shr 2) else delta - ((-delta) shr 2)
-            val dg = delta
-            val db = if (delta > 0) delta - (delta shr 2) else delta + ((-delta) shr 2)
-            val r = (((argb ushr 16) and 0xFF) + dr).coerceIn(0, 255)
-            val g = (((argb ushr 8) and 0xFF) + dg).coerceIn(0, 255)
-            val b = ((argb and 0xFF) + db).coerceIn(0, 255)
-            return quantize16Bit((0xFF shl 24) or (r shl 16) or (g shl 8) or b)
-        }
-
         fun blendArgb(dst: Int, src: Int, alpha255: Int): Int {
             val a = alpha255.coerceIn(0, 255)
             if (a == 0) return dst
@@ -216,91 +192,16 @@ class PixelGrid(val width: Int, val height: Int) {
         pixels.fill(argb)
     }
 
-    /** Redirects subsequent solid primitives into the scratch layer for crisp 1px outlining. */
-    fun beginSpriteLayer() {
-        writingToSprite = true
-        spriteMinX = width
-        spriteMinY = height
-        spriteMaxX = -1
-        spriteMaxY = -1
-    }
-
-    /**
-     * Composites the recorded sprite layer onto [pixels] with a crisp 1px [outlineArgb]
-     * border around every opaque sprite pixel, then clears only its dirty bounding box.
-     */
-    fun commitSpriteLayerWithOutline(outlineArgb: Int, clipMaxY: Int = height) {
-        writingToSprite = false
-        if (spriteMaxX < spriteMinX || spriteMaxY < spriteMinY) return
-
-        val x0 = max(0, spriteMinX - 1)
-        val y0 = max(0, spriteMinY - 1)
-        val x1 = min(width - 1, spriteMaxX + 1)
-        val y1 = min(min(height - 1, clipMaxY - 1), spriteMaxY + 1)
-
-        // 1. Stamp 4-neighbor crisp 1px silhouette border
-        for (py in y0..y1) {
-            val rowOff = py * width
-            for (px in x0..x1) {
-                if (spriteScratch[rowOff + px] != 0) continue
-                val hasNeighbor =
-                    (px > 0 && spriteScratch[rowOff + px - 1] != 0) ||
-                        (px + 1 < width && spriteScratch[rowOff + px + 1] != 0) ||
-                        (py > 0 && spriteScratch[rowOff - width + px] != 0) ||
-                        (py + 1 < height && spriteScratch[rowOff + width + px] != 0)
-                if (hasNeighbor) {
-                    pixels[rowOff + px] = outlineArgb
-                }
-            }
-        }
-
-        // 2. Copy sprite interior pixels and clear only the dirty bounding box
-        val cx0 = max(0, spriteMinX)
-        val cy0 = max(0, spriteMinY)
-        val cx1 = min(width - 1, spriteMaxX)
-        val cy1 = min(height - 1, spriteMaxY)
-        for (py in cy0..cy1) {
-            val rowOff = py * width
-            for (px in cx0..cx1) {
-                val c = spriteScratch[rowOff + px]
-                if (c != 0) {
-                    if (py < clipMaxY) {
-                        pixels[rowOff + px] = c
-                    }
-                    spriteScratch[rowOff + px] = 0
-                }
-            }
-        }
-    }
-
     fun setPixel(x: Int, y: Int, argb: Int) {
         if (x !in 0 until width || y !in 0 until height) return
-        val idx = y * width + x
-        if (writingToSprite) {
-            spriteScratch[idx] = argb
-            if (x < spriteMinX) spriteMinX = x
-            if (x > spriteMaxX) spriteMaxX = x
-            if (y < spriteMinY) spriteMinY = y
-            if (y > spriteMaxY) spriteMaxY = y
-        } else {
-            pixels[idx] = argb
-        }
+        pixels[y * width + x] = argb
     }
 
     fun blendPixel(x: Int, y: Int, argb: Int, alpha: Float) {
         if (alpha <= 0.004f || x !in 0 until width || y !in 0 until height) return
         val a255 = (alpha * 255f).roundToInt().coerceIn(0, 255)
         val idx = y * width + x
-        if (writingToSprite) {
-            val existing = spriteScratch[idx]
-            spriteScratch[idx] = if (existing == 0) argb else blendArgb(existing, argb, a255)
-            if (x < spriteMinX) spriteMinX = x
-            if (x > spriteMaxX) spriteMaxX = x
-            if (y < spriteMinY) spriteMinY = y
-            if (y > spriteMaxY) spriteMaxY = y
-        } else {
-            pixels[idx] = blendArgb(pixels[idx], argb, a255)
-        }
+        pixels[idx] = blendArgb(pixels[idx], argb, a255)
     }
 
     fun fillRect(x: Int, y: Int, w: Int, h: Int, argb: Int) {
@@ -310,58 +211,9 @@ class PixelGrid(val width: Int, val height: Int) {
         val x1 = min(width, x + w)
         val y1 = min(height, y + h)
         if (x0 >= x1 || y0 >= y1) return
-        if (writingToSprite) {
-            if (x0 < spriteMinX) spriteMinX = x0
-            if (x1 - 1 > spriteMaxX) spriteMaxX = x1 - 1
-            if (y0 < spriteMinY) spriteMinY = y0
-            if (y1 - 1 > spriteMaxY) spriteMaxY = y1 - 1
-            for (row in y0 until y1) {
-                val off = row * width
-                spriteScratch.fill(argb, off + x0, off + x1)
-            }
-        } else {
-            for (row in y0 until y1) {
-                val off = row * width
-                pixels.fill(argb, off + x0, off + x1)
-            }
-        }
-    }
-
-    /**
-     * Fills a rectangle with clean, restrained hue-shifted 16-bit plate texture locked
-     * to integer local sprite coordinates so grain moves cleanly with the sprite without static noise.
-     */
-    fun fillTexturedRect(
-        x: Int,
-        y: Int,
-        w: Int,
-        h: Int,
-        baseArgb: Int,
-        grainAmplitude: Int,
-        originX: Int,
-        originY: Int,
-        seed: Int = 0
-    ) {
-        if (w <= 0 || h <= 0) return
-        val x0 = max(0, x)
-        val y0 = max(0, y)
-        val x1 = min(width, x + w)
-        val y1 = min(height, y + h)
-        if (x0 >= x1 || y0 >= y1) return
-        val amp = grainAmplitude.coerceAtLeast(1)
-        for (py in y0 until y1) {
-            val ly = py - originY
-            for (px in x0 until x1) {
-                val lx = px - originX
-                // Subtle horizontal armor plate seam + fine hue-shifted pixel grain
-                val hash = grainHash(lx shr 1, ly, seed)
-                val delta = if ((ly and 3) == 0 && (hash and 7) == 0) {
-                    -amp
-                } else {
-                    ((hash and 7) - 3) * amp / 4
-                }
-                setPixel(px, py, shadeHue16Bit(baseArgb, delta))
-            }
+        for (row in y0 until y1) {
+            val off = row * width
+            pixels.fill(argb, off + x0, off + x1)
         }
     }
 
@@ -381,76 +233,6 @@ class PixelGrid(val width: Int, val height: Int) {
             val rowOff = py * width
             for (px in x0 until x1) {
                 pixels[rowOff + px] = blendArgb(pixels[rowOff + px], argb, a255)
-            }
-        }
-    }
-
-    /**
-     * Pixel-center scanline rasterizer for convex 4-vertex polygons (clipper bows, sloped turrets,
-     * tapered sterns, raked funnels) strictly locked to the integer pixel grid without vertex spikes.
-     */
-    fun fillQuad(
-        x0: Int, y0: Int,
-        x1: Int, y1: Int,
-        x2: Int, y2: Int,
-        x3: Int, y3: Int,
-        argb: Int,
-        grainAmplitude: Int = 0,
-        originX: Int = 0,
-        originY: Int = 0,
-        seed: Int = 0
-    ) {
-        val minY = max(0, min(min(y0, y1), min(y2, y3)))
-        val maxY = min(height - 1, max(max(y0, y1), max(y2, y3)))
-        if (minY > maxY) return
-
-        val vx = intArrayOf(x0, x1, x2, x3)
-        val vy = intArrayOf(y0, y1, y2, y3)
-
-        for (py in minY..maxY) {
-            var spanMin = Int.MAX_VALUE
-            var spanMax = Int.MIN_VALUE
-            val sampleY = py + 0.5f
-            for (i in 0 until 4) {
-                val j = (i + 1) and 3
-                val ay = vy[i]
-                val by = vy[j]
-                val ax = vx[i]
-                val bx = vx[j]
-                if (ay == by) {
-                    if (py == ay) {
-                        spanMin = min(spanMin, min(ax, bx))
-                        spanMax = max(spanMax, max(ax, bx))
-                    }
-                } else {
-                    val edgeMinY = min(ay, by)
-                    val edgeMaxY = max(ay, by)
-                    if (sampleY >= edgeMinY.toFloat() && sampleY < edgeMaxY.toFloat()) {
-                        val t = (sampleY - ay.toFloat()) / (by - ay).toFloat()
-                        val ix = snapToGrid(ax + (bx - ax) * t)
-                        if (ix < spanMin) spanMin = ix
-                        if (ix > spanMax) spanMax = ix
-                    }
-                }
-            }
-            if (spanMin <= spanMax) {
-                val sx0 = max(0, spanMin)
-                val sx1 = min(width - 1, spanMax)
-                if (grainAmplitude <= 0) {
-                    fillRect(sx0, py, sx1 - sx0 + 1, 1, argb)
-                } else {
-                    val ly = py - originY
-                    for (px in sx0..sx1) {
-                        val lx = px - originX
-                        val h = grainHash(lx shr 1, ly, seed)
-                        val delta = if ((ly and 3) == 0 && (h and 7) == 0) {
-                            -grainAmplitude
-                        } else {
-                            ((h and 7) - 3) * grainAmplitude / 4
-                        }
-                        setPixel(px, py, shadeHue16Bit(argb, delta))
-                    }
-                }
             }
         }
     }
@@ -693,16 +475,18 @@ class PixelGrid(val width: Int, val height: Int) {
         paletteLut: IntArray,
         flipX: Boolean = false,
         clipMaxY: Int = height,
-        scale: Int = 1
+        scale: Int = 1,
+        clipMinY: Int = 0
     ) {
         val sc = scale.coerceAtLeast(1)
+        val minY = clipMinY.coerceAtLeast(0)
         val sw = sprite.width
         val sh = sprite.height
         val data = sprite.pixels
         val lutSize = paletteLut.size
         for (sy in 0 until sh) {
             val baseY = dstAnchorY + (sy - sprite.anchorY) * sc
-            if (baseY >= clipMaxY || baseY + sc <= 0) continue
+            if (baseY >= clipMaxY || baseY + sc <= minY) continue
             val rowOff = sy * sw
             for (sx in 0 until sw) {
                 val idx = data[rowOff + sx].toInt() and 0xFF
@@ -711,13 +495,14 @@ class PixelGrid(val width: Int, val height: Int) {
                 val localX = if (flipX) (sprite.anchorX - sx) else (sx - sprite.anchorX)
                 val baseX = dstAnchorX + localX * sc
                 if (sc == 1) {
-                    if (baseX in 0 until width && baseY in 0 until clipMaxY) {
+                    if (baseX in 0 until width && baseY in minY until clipMaxY) {
                         setPixel(baseX, baseY, col)
                     }
                 } else {
+                    val yStart = max(minY, baseY)
                     val yEnd = min(clipMaxY, baseY + sc)
-                    if (yEnd > baseY) {
-                        fillRect(baseX, baseY, sc, yEnd - baseY, col)
+                    if (yEnd > yStart) {
+                        fillRect(baseX, yStart, sc, yEnd - yStart, col)
                     }
                 }
             }
@@ -736,22 +521,25 @@ class PixelGrid(val width: Int, val height: Int) {
         alpha: Float,
         flipX: Boolean = false,
         clipMaxY: Int = height,
-        scale: Int = 1
+        scale: Int = 1,
+        clipMinY: Int = 0
     ) {
         if (alpha <= 0.01f) return
         if (alpha >= 0.985f) {
-            blitSprite(sprite, dstAnchorX, dstAnchorY, paletteLut, flipX, clipMaxY, scale)
+            blitSprite(sprite, dstAnchorX, dstAnchorY, paletteLut, flipX, clipMaxY, scale, clipMinY)
             return
         }
         val a255 = (alpha * 255f).roundToInt().coerceIn(1, 255)
         val sc = scale.coerceAtLeast(1)
+        val minY = clipMinY.coerceAtLeast(0)
+        val maxY = min(height, clipMaxY)
         val sw = sprite.width
         val sh = sprite.height
         val data = sprite.pixels
         val lutSize = paletteLut.size
         for (sy in 0 until sh) {
             val baseY = dstAnchorY + (sy - sprite.anchorY) * sc
-            if (baseY >= clipMaxY || baseY + sc <= 0) continue
+            if (baseY >= maxY || baseY + sc <= minY) continue
             val rowOff = sy * sw
             for (sx in 0 until sw) {
                 val idx = data[rowOff + sx].toInt() and 0xFF
@@ -760,15 +548,16 @@ class PixelGrid(val width: Int, val height: Int) {
                 val localX = if (flipX) (sprite.anchorX - sx) else (sx - sprite.anchorX)
                 val baseX = dstAnchorX + localX * sc
                 if (sc == 1) {
-                    if (baseX in 0 until width && baseY in 0 until clipMaxY) {
+                    if (baseX in 0 until width && baseY in minY until maxY) {
                         val pIdx = baseY * width + baseX
                         pixels[pIdx] = blendArgb(pixels[pIdx], col, a255)
                     }
                 } else {
                     val x0 = max(0, baseX)
                     val x1 = min(width, baseX + sc)
-                    val y0 = max(0, baseY)
-                    val y1 = min(clipMaxY, baseY + sc)
+                    val y0 = max(minY, baseY)
+                    val y1 = min(maxY, baseY + sc)
+                    if (x0 >= x1 || y0 >= y1) continue
                     for (py in y0 until y1) {
                         val pRow = py * width
                         for (px in x0 until x1) {
@@ -809,7 +598,7 @@ class PixelGrid(val width: Int, val height: Int) {
         val minX = max(0, dstAnchorX - maxExtent)
         val maxX = min(width - 1, dstAnchorX + maxExtent)
         val minY = max(0, dstAnchorY - maxExtent)
-        val maxY = min(clipMaxY - 1, dstAnchorY + maxExtent)
+        val maxY = min(min(height, clipMaxY) - 1, dstAnchorY + maxExtent)
         if (minX > maxX || minY > maxY) return
 
         val invSc = 1f / sc.toFloat()
@@ -828,6 +617,98 @@ class PixelGrid(val width: Int, val height: Int) {
             }
         }
     }
+
+    /**
+     * Blits a pre-sliced ARGB_8888 [RgbaSprite] onto the integer pixel framebuffer with
+     * zero per-frame allocations, supporting ambient lighting tint/brightness, alpha fade,
+     * horizontal mirroring, and vertical horizon/waterline clipping.
+     */
+    fun blitRgbaSprite(
+        sprite: RgbaSprite,
+        dstAnchorX: Int,
+        dstAnchorY: Int,
+        flipX: Boolean = false,
+        alpha: Float = 1f,
+        clipMaxY: Int = height,
+        scale: Int = 1,
+        clipMinY: Int = 0,
+        brightness: Float = 1f,
+        tintRgb: Int = 0,
+        tintAmount: Float = 0f
+    ) {
+        if (alpha <= 0.01f) return
+        val sc = scale.coerceAtLeast(1)
+        val minY = clipMinY.coerceAtLeast(0)
+        val maxY = min(height, clipMaxY)
+        val sw = sprite.width
+        val sh = sprite.height
+        val data = sprite.pixels
+        val hasGrade = brightness < 0.99f || brightness > 1.01f || tintAmount > 0.01f
+        val tr = (tintRgb ushr 16) and 0xFF
+        val tg = (tintRgb ushr 8) and 0xFF
+        val tb = tintRgb and 0xFF
+        val tAmt = tintAmount.coerceIn(0f, 1f)
+        val invTint = 1f - tAmt
+        val alphaScale = alpha.coerceIn(0f, 1f)
+
+        for (sy in 0 until sh) {
+            val baseY = dstAnchorY + (sy - sprite.anchorY) * sc
+            if (baseY >= maxY || baseY + sc <= minY) continue
+            val rowOff = sy * sw
+            for (sx in 0 until sw) {
+                val px = data[rowOff + sx]
+                val srcA = (px ushr 24) and 0xFF
+                if (srcA == 0) continue
+
+                val col = if (hasGrade) {
+                    val r0 = ((px ushr 16) and 0xFF) * brightness
+                    val g0 = ((px ushr 8) and 0xFF) * brightness
+                    val b0 = (px and 0xFF) * brightness
+                    val r = (r0 * invTint + tr * tAmt).roundToInt().coerceIn(0, 255)
+                    val g = (g0 * invTint + tg * tAmt).roundToInt().coerceIn(0, 255)
+                    val b = (b0 * invTint + tb * tAmt).roundToInt().coerceIn(0, 255)
+                    (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+                } else {
+                    px
+                }
+
+                val effA = if (alphaScale >= 0.995f) srcA else (srcA * alphaScale).roundToInt().coerceIn(0, 255)
+                if (effA == 0) continue
+
+                val localX = if (flipX) (sprite.anchorX - sx) else (sx - sprite.anchorX)
+                val baseX = dstAnchorX + localX * sc
+                if (sc == 1) {
+                    if (baseX in 0 until width && baseY in minY until maxY) {
+                        val pIdx = baseY * width + baseX
+                        pixels[pIdx] = if (effA >= 254) {
+                            (0xFF shl 24) or (col and 0x00FFFFFF)
+                        } else {
+                            blendArgb(pixels[pIdx], col, effA)
+                        }
+                    }
+                } else {
+                    val x0 = max(0, baseX)
+                    val x1 = min(width, baseX + sc)
+                    val y0 = max(minY, baseY)
+                    val y1 = min(maxY, baseY + sc)
+                    if (x0 >= x1 || y0 >= y1) continue
+                    if (effA >= 254) {
+                        val opaque = (0xFF shl 24) or (col and 0x00FFFFFF)
+                        for (py in y0 until y1) {
+                            pixels.fill(opaque, py * width + x0, py * width + x1)
+                        }
+                    } else {
+                        for (py in y0 until y1) {
+                            val pRow = py * width
+                            for (dx in x0 until x1) {
+                                pixels[pRow + dx] = blendArgb(pixels[pRow + dx], col, effA)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 /**
@@ -842,12 +723,26 @@ class PixelSprite(
 )
 
 /**
+ * Full-color ARGB_8888 voxel sprite extracted from pre-rendered sprite sheets.
+ */
+class RgbaSprite(
+    val width: Int,
+    val height: Int,
+    val anchorX: Int,
+    val anchorY: Int,
+    val pixels: IntArray
+)
+
+/**
  * Reusable zero-per-frame-allocation Android Bitmap surface that uploads a [PixelGrid]
  * and blits it onto a Compose [DrawScope] with strict [FilterQuality.None] nearest-neighbor scaling.
  */
 class PixelSurface {
     private var grid: PixelGrid? = null
-    private var bitmap: Bitmap? = null
+    // Ping-pong bitmaps so setPixels() never mutates the buffer RenderThread is drawing;
+    // never call recycle() on replaced bitmaps so in-flight GPU frames cannot crash.
+    private val bitmaps = arrayOfNulls<Bitmap>(2)
+    private var writeSlot = 0
 
     fun obtain(metrics: GridMetrics): PixelGrid {
         val existing = grid
@@ -856,14 +751,16 @@ class PixelSurface {
         }
         val fresh = PixelGrid(metrics.gridW, metrics.gridH)
         grid = fresh
-        bitmap?.recycle()
-        bitmap = Bitmap.createBitmap(metrics.gridW, metrics.gridH, Bitmap.Config.ARGB_8888)
+        bitmaps[0] = Bitmap.createBitmap(metrics.gridW, metrics.gridH, Bitmap.Config.ARGB_8888)
+        bitmaps[1] = Bitmap.createBitmap(metrics.gridW, metrics.gridH, Bitmap.Config.ARGB_8888)
+        writeSlot = 0
         return fresh
     }
 
     fun DrawScope.blit(metrics: GridMetrics) {
         val g = grid ?: return
-        val bmp = bitmap ?: return
+        val bmp = bitmaps[writeSlot] ?: return
+        writeSlot = writeSlot xor 1
         bmp.setPixels(g.pixels, 0, g.width, 0, 0, g.width, g.height)
         drawImage(
             image = bmp.asImageBitmap(),

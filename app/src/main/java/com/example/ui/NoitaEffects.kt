@@ -321,9 +321,23 @@ internal object NoitaShipRenderer {
         val waterPx = PixelGrid.snapToGrid((horizonY + ship.waterlineOffsetY) * scaleY)
         val baseY = waterPx + bobPx + sinkPx
 
-        val baseLight = if (isLeft) palette.leftHullLight else palette.rightHullLight
-        val baseMid = if (isLeft) palette.leftHullMid else palette.rightHullMid
-        val baseDark = if (isLeft) palette.leftHullDark else palette.rightHullDark
+        val rawLight = if (isLeft) palette.leftHullLight else palette.rightHullLight
+        val rawMid = if (isLeft) palette.leftHullMid else palette.rightHullMid
+        val rawDark = if (isLeft) palette.leftHullDark else palette.rightHullDark
+        val (tintCol, tintAmt) = when (ship.shipClass) {
+            com.example.battle.ShipClass.IOWA, com.example.battle.ShipClass.HEAVY_CRUISER, com.example.battle.ShipClass.FLETCHER_DESTROYER ->
+                Color(0xFF3E648E) to 0.24f // USN Measure-22 ocean blue-grey
+            com.example.battle.ShipClass.KING_GEORGE_V, com.example.battle.ShipClass.COUNTY_CRUISER,
+            com.example.battle.ShipClass.FRIGATE, com.example.battle.ShipClass.CORVETTE ->
+                Color(0xFFB4CAD8) to 0.22f // Royal Navy North Atlantic pale Admiralty grey
+            com.example.battle.ShipClass.YAMATO, com.example.battle.ShipClass.TAKAO, com.example.battle.ShipClass.KAGERO_DESTROYER ->
+                Color(0xFF424A52) to 0.28f // IJN Kure Arsenal dark gunmetal slate
+            com.example.battle.ShipClass.BISMARCK, com.example.battle.ShipClass.SCHARNHORST, com.example.battle.ShipClass.Z_DESTROYER ->
+                Color(0xFFD0D4DC) to 0.20f // Kriegsmarine pale Baltic steel
+        }
+        val baseLight = lerp(rawLight, tintCol, tintAmt)
+        val baseMid = lerp(rawMid, tintCol, tintAmt)
+        val baseDark = lerp(rawDark, tintCol, tintAmt)
 
         lut16[PixelShipSprites.IDX_OUTLINE] = PixelGrid.quantize16Bit(Color(0xFF060A12))
         lut16[PixelShipSprites.IDX_HULL_DEEP] = PixelGrid.quantize16Bit(lerp(baseDark, Color(0xFF0A101A), 0.48f))
@@ -352,6 +366,31 @@ internal object NoitaShipRenderer {
         val bridgeBroken = ship.isHardpointDestroyed(HardpointType.BRIDGE)
         val funnelBroken = ship.isHardpointDestroyed(HardpointType.FUNNEL)
 
+        val voxelTier = if (VoxelSpriteBank.hasVoxelHull(ship.shipClass)) VoxelSpriteBank.tier(hiRes = true) else null
+        if (voxelTier != null) {
+            drawVoxelWarship(
+                grid = grid,
+                tier = voxelTier,
+                ship = ship,
+                worldYaw = worldYaw,
+                bowFacingRight = bowFacingRight,
+                cx = cx,
+                waterPx = waterPx,
+                bobPx = bobPx,
+                horizonMinY = PixelGrid.snapToGrid(horizonY * scaleY),
+                timeSec = timeSec,
+                spriteScale = spriteScale,
+                nightFactor = nightFactor,
+                foreBroken = foreBroken,
+                aftBroken = aftBroken,
+                bridgeBroken = bridgeBroken,
+                funnelBroken = funnelBroken,
+                wakeLut = wakeLut16,
+                hiRes = true
+            )
+            return
+        }
+
         val heelFrame = PixelShipSprites.rollToHeelFrame(ship.rollAngle)
         val spec = PixelShipSprites.getShipSpriteForYaw(
             shipClass = ship.shipClass,
@@ -361,8 +400,14 @@ internal object NoitaShipRenderer {
             funnelBroken = funnelBroken,
             worldYaw = worldYaw
         )
-        // Allow oblique bow/stern perspective drop below center waterline while afloat; clip tightly only when sinking
-        val clipY = if (ship.phase == ShipPhase.SINKING) waterPx + 2 else grid.height
+        // Smoothly tighten waterline clip during initial plunge so angled bows never pop off in one frame
+        val clipY = if (ship.phase == ShipPhase.SINKING) {
+            val blend = (ship.sinkProgress / 0.16f).coerceIn(0f, 1f)
+            val floatDrop = PixelGrid.snapToGrid(24f * ship.effectiveScale * scaleY)
+            (waterPx + 2 + ((1f - blend) * floatDrop).roundToInt()).coerceAtMost(grid.height)
+        } else {
+            grid.height
+        }
 
         // 1. Blit continuous 360° 3D-projected pixel-art hull & superstructure sprite (zero mirror flip!)
         val tiltRad = if (ship.phase == ShipPhase.SINKING) {
@@ -409,14 +454,20 @@ internal object NoitaShipRenderer {
 
         // 3. Scorched Charring Halos & Handcrafted 4-Frame Pixel Deck Fires (3D-projected onto rotated hull)
         val fireSheet = PixelWorldAndVfxSprites.deckFire16
+        val vfxTier = VoxelSpriteBank.tier(hiRes = true)
         fun drawBlaze(fx: Float, fy: Float, phase: Float) {
             val px = cx + PixelGrid.snapToGrid(PixelShip3DBuilder.projectOffsetX(worldYaw, fx * s))
             val py = baseY + PixelGrid.snapToGrid(PixelShip3DBuilder.projectOffsetY(worldYaw, fx * s, fy * s, hiRes = true))
             if (py >= clipY) return
             val scorchR = PixelGrid.snapToGrid(4.5f * s).coerceAtLeast(3)
             grid.blendDisc(px, py + 1, scorchR, charDark, 0.45f)
-            val frame = ((timeSec * 12f + phase * 3f).toInt() and 3)
-            grid.blitSprite(fireSheet[frame], px, py, fireLut16, flipX = (frame and 1) == 1, clipMaxY = clipY, scale = spriteScale)
+            if (vfxTier != null) {
+                val frame = ((timeSec * 12f + phase * 3f).toInt() and 7)
+                grid.blitRgbaSprite(vfxTier.smallFire[frame], px, py, clipMaxY = clipY, scale = spriteScale)
+            } else {
+                val frame = ((timeSec * 12f + phase * 3f).toInt() and 3)
+                grid.blitSprite(fireSheet[frame], px, py, fireLut16, flipX = (frame and 1) == 1, clipMaxY = clipY, scale = spriteScale)
+            }
         }
         if (bridgeBroken) drawBlaze(2f, -14f, 0.4f)
         if (funnelBroken) drawBlaze(-13f, -16f, 1.7f)
@@ -424,9 +475,10 @@ internal object NoitaShipRenderer {
         if (aftBroken) drawBlaze(-29f, -11.5f, 3.9f)
         for (fire in ship.fires) drawBlaze(fire.offsetX, fire.offsetY, fire.phase)
 
-        // 4. Handcrafted 3-Frame Animated Pixel-Art Bow Wave & Stern Foam Trail (3D-projected waterline)
+        // 4. Handcrafted 3-Frame Animated Pixel-Art Bow Wave & Stern Foam Trail (clipped strictly below horizon)
         if (ship.phase != ShipPhase.SINKING || ship.sinkProgress < 0.9f) {
             val wakeFrame = ((timeSec * 8f + ship.id).toInt() % 3).let { if (it < 0) it + 3 else it }
+            val horizonMinY = PixelGrid.snapToGrid(horizonY * scaleY)
             val bowX = cx + spec.bowWakeX * spriteScale
             val bowY = waterPx + 1 + spec.bowWakeY * spriteScale
             val sternX = cx + spec.sternWakeX * spriteScale
@@ -438,7 +490,8 @@ internal object NoitaShipRenderer {
                 wakeLut16,
                 alpha = 0.90f,
                 flipX = !bowFacingRight,
-                scale = spriteScale
+                scale = spriteScale,
+                clipMinY = horizonMinY
             )
             grid.blitSpriteBlended(
                 PixelWorldAndVfxSprites.sternWake16[wakeFrame],
@@ -447,9 +500,151 @@ internal object NoitaShipRenderer {
                 wakeLut16,
                 alpha = 0.78f,
                 flipX = !bowFacingRight,
-                scale = spriteScale
+                scale = spriteScale,
+                clipMinY = horizonMinY
             )
         }
+    }
+
+    /**
+     * Renders a voxel-asset warship (360° hull, 360° turrets + recoiling barrels, deck fires/craters,
+     * and progressive sinking/wreck frames) shared by both 16-Bit and 8-Bit pixel engines.
+     */
+    fun drawVoxelWarship(
+        grid: PixelGrid,
+        tier: VoxelSpriteBank.TierAssets,
+        ship: BattleShipState,
+        worldYaw: Float,
+        bowFacingRight: Boolean,
+        cx: Int,
+        waterPx: Int,
+        bobPx: Int,
+        horizonMinY: Int,
+        timeSec: Float,
+        spriteScale: Int,
+        nightFactor: Float,
+        foreBroken: Boolean,
+        aftBroken: Boolean,
+        bridgeBroken: Boolean,
+        funnelBroken: Boolean,
+        wakeLut: IntArray,
+        hiRes: Boolean
+    ) {
+        val brightness = (1f - nightFactor * 0.42f).coerceIn(0.54f, 1f)
+        val nightTint = 0x1A345A
+        val nightAmt = (nightFactor * 0.28f).coerceIn(0f, 0.30f)
+        val baseY = waterPx + bobPx
+        val cellScaled = tier.hullCellPx * spriteScale.toFloat()
+
+        // 1. Sinking sequence uses the dedicated 06_ship_sinking_wreck sheet directly
+        if (ship.phase == ShipPhase.SINKING) {
+            val sinkSprite = tier.sinkingFrame(bowFacingRight, ship.id, ship.sinkProgress)
+            grid.blitRgbaSprite(
+                sprite = sinkSprite,
+                dstAnchorX = cx,
+                dstAnchorY = baseY,
+                scale = spriteScale,
+                brightness = brightness,
+                tintRgb = nightTint,
+                tintAmount = nightAmt
+            )
+            if (ship.sinkProgress < 0.55f) {
+                val fIdx = ((timeSec * 11f + ship.id).toInt() and 7)
+                grid.blitRgbaSprite(tier.craterFire[fIdx], cx, baseY - (cellScaled * 0.08f).roundToInt(), scale = spriteScale)
+            }
+            return
+        }
+
+        // 2. Active 360° voxel hull
+        val hullSprite = tier.hullForYaw(worldYaw)
+        grid.blitRgbaSprite(
+            sprite = hullSprite,
+            dstAnchorX = cx,
+            dstAnchorY = baseY,
+            scale = spriteScale,
+            brightness = brightness,
+            tintRgb = nightTint,
+            tintAmount = nightAmt
+        )
+
+        // 3. Fore & aft rotating voxel turrets + gun barrels mounted on the 3D-projected barbettes
+        val foreDist = 0.24f * cellScaled
+        val aftDist = -0.27f * cellScaled
+        val deckLift = -0.075f * cellScaled
+        val foreFirst = sin(worldYaw) * foreDist <= sin(worldYaw) * aftDist
+
+        fun drawBarbetteMount(isFore: Boolean) {
+            val dist = if (isFore) foreDist else aftDist
+            val mx = cx + VoxelSpriteBank.projectHullStationX(worldYaw, dist)
+            val my = baseY + VoxelSpriteBank.projectHullStationY(worldYaw, dist, deckLift)
+            val broken = if (isFore) foreBroken else aftBroken
+            if (broken) {
+                val fIdx = ((timeSec * 11f + if (isFore) 1f else 4f).toInt() and 7)
+                grid.blitRgbaSprite(tier.craterFire[fIdx], mx, my, scale = spriteScale)
+                return
+            }
+            val yaw = if (isFore) ship.foreTurretYaw else ship.aftTurretYaw
+            val recoil = if (isFore) ship.cannonRecoil else maxOf(ship.cannonRecoil * 0.7f, ship.mortarRecoil)
+            val az = PixelShipSprites.turretScreenAzimuth(ship.side, worldYaw, yaw)
+            val outreach = (if (hiRes) 3.4f else 2.2f) * spriteScale - recoil * (if (hiRes) 2.2f else 1.4f) * spriteScale
+            val bx = mx + (cos(az) * outreach).roundToInt()
+            val by = my + (sin(az) * outreach * VoxelSpriteBank.ISO_TILT).roundToInt() - spriteScale
+            val turretSprite = tier.turretForAzimuth(az)
+            val barrelSprite = tier.barrelForAzimuth(az)
+
+            if (sin(az) < -0.15f) {
+                grid.blitRgbaSprite(barrelSprite, bx, by, scale = spriteScale, brightness = brightness, tintRgb = nightTint, tintAmount = nightAmt)
+                grid.blitRgbaSprite(turretSprite, mx, my, scale = spriteScale, brightness = brightness, tintRgb = nightTint, tintAmount = nightAmt)
+            } else {
+                grid.blitRgbaSprite(turretSprite, mx, my, scale = spriteScale, brightness = brightness, tintRgb = nightTint, tintAmount = nightAmt)
+                grid.blitRgbaSprite(barrelSprite, bx, by, scale = spriteScale, brightness = brightness, tintRgb = nightTint, tintAmount = nightAmt)
+            }
+        }
+
+        if (foreFirst) {
+            drawBarbetteMount(isFore = true)
+            drawBarbetteMount(isFore = false)
+        } else {
+            drawBarbetteMount(isFore = false)
+            drawBarbetteMount(isFore = true)
+        }
+
+        // 4. Voxel deck fires & destroyed bridge/funnel breaches from 05_vfx_combat_states
+        if (bridgeBroken) {
+            val fIdx = ((timeSec * 12f + 1f).toInt() and 7)
+            val bx = cx + VoxelSpriteBank.projectHullStationX(worldYaw, 0.08f * cellScaled)
+            val by = baseY + VoxelSpriteBank.projectHullStationY(worldYaw, 0.08f * cellScaled, -0.14f * cellScaled)
+            grid.blitRgbaSprite(tier.craterFire[fIdx], bx, by, scale = spriteScale)
+        }
+        if (funnelBroken) {
+            val fIdx = ((timeSec * 10f + 3f).toInt() and 7)
+            val fx = cx + VoxelSpriteBank.projectHullStationX(worldYaw, -0.06f * cellScaled)
+            val fy = baseY + VoxelSpriteBank.projectHullStationY(worldYaw, -0.06f * cellScaled, -0.15f * cellScaled)
+            grid.blitRgbaSprite(tier.largeFire[fIdx], fx, fy, scale = spriteScale)
+            grid.blitRgbaSprite(tier.smokePlume[fIdx], fx, fy - 4 * spriteScale, alpha = 0.85f, scale = spriteScale)
+        }
+        for (fire in ship.fires) {
+            val normStation = (fire.offsetX / 44f).coerceIn(-0.42f, 0.42f)
+            val dist = normStation * cellScaled
+            val fx = cx + VoxelSpriteBank.projectHullStationX(worldYaw, dist)
+            val fy = baseY + VoxelSpriteBank.projectHullStationY(worldYaw, dist, -0.08f * cellScaled)
+            val fIdx = ((timeSec * 12f + fire.phase * 3f).toInt() and 7)
+            val fireSheet = if (ship.damageRatio > 0.55f) tier.largeFire else tier.smallFire
+            grid.blitRgbaSprite(fireSheet[fIdx], fx, fy, scale = spriteScale)
+        }
+
+        // 5. Bow & stern ocean wakes anchored cleanly to the voxel hull ends
+        val wakeFrame = ((timeSec * (if (hiRes) 8f else 7f) + ship.id).toInt() % 3).let { if (it < 0) it + 3 else it }
+        val bowDist = 0.45f * cellScaled
+        val sternDist = -0.45f * cellScaled
+        val bowX = cx + VoxelSpriteBank.projectHullStationX(worldYaw, bowDist)
+        val bowY = waterPx + 1 + VoxelSpriteBank.projectHullStationY(worldYaw, bowDist, 0f)
+        val sternX = cx + VoxelSpriteBank.projectHullStationX(worldYaw, sternDist)
+        val sternY = waterPx + 1 + VoxelSpriteBank.projectHullStationY(worldYaw, sternDist, 0f)
+        val bowWake = if (hiRes) PixelWorldAndVfxSprites.bowWake16[wakeFrame] else PixelWorldAndVfxSprites.bowWake8[wakeFrame]
+        val sternWake = if (hiRes) PixelWorldAndVfxSprites.sternWake16[wakeFrame] else PixelWorldAndVfxSprites.sternWake8[wakeFrame]
+        grid.blitSpriteBlended(bowWake, bowX, bowY, wakeLut, alpha = 0.88f, flipX = !bowFacingRight, scale = spriteScale, clipMinY = horizonMinY)
+        grid.blitSpriteBlended(sternWake, sternX, sternY, wakeLut, alpha = 0.76f, flipX = !bowFacingRight, scale = spriteScale, clipMinY = horizonMinY)
     }
 
     fun drawAircraft(
